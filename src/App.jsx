@@ -13,7 +13,8 @@ import {
   setDoc,
   deleteDoc,
   onSnapshot,
-  runTransaction
+  runTransaction,
+  getDocs
 } from 'firebase/firestore';
 import app, { db, auth } from './firebase';
 
@@ -76,7 +77,6 @@ const TOP_HEADLINE_QUOTES = [
 ];
 
 const SUPER_ADMIN_EMAILS = ['sohailasgharwd@gmail.com'];
-const FALLBACK_SUPER_ADMIN_PASS = 's3444124649';
 
 const LOCAL_MEMBERS_KEY = 'mn_bhikhi_cloud_fallback_members_v1';
 const LOCAL_LEADERS_KEY = 'mn_bhikhi_cloud_fallback_leaders_v1';
@@ -85,6 +85,45 @@ const LOCAL_REMOVED_KEY = 'mn_bhikhi_cloud_fallback_removed_v1';
 const LOCAL_FUNDS_KEY = 'mn_bhikhi_cloud_fallback_funds_v1';
 const LOCAL_CONSUMED_FUNDS_KEY = 'mn_bhikhi_cloud_fallback_consumed_funds_v1';
 const LOCAL_COUNTERS_KEY = 'mn_bhikhi_cloud_fallback_counters_v1';
+
+function extractMemberNum(m) {
+  const directNum = Number(m?.memberNumber);
+  if (Number.isInteger(directNum) && directNum > 0) return directNum;
+  const match = String(m?.code || '').match(/(\d+)/);
+  if (match) {
+    const parsed = Number(match[1]);
+    if (Number.isInteger(parsed) && parsed > 0) return parsed;
+  }
+  return null;
+}
+
+function getNextAvailableMemberNumber(currentMembers, storedLastNum = 0) {
+  const usedNums = new Set();
+  let highestNum = Number(storedLastNum || 0);
+
+  for (const m of currentMembers || []) {
+    const num = extractMemberNum(m);
+    if (num) {
+      usedNums.add(num);
+      if (num > highestNum) highestNum = num;
+    }
+  }
+
+  for (let candidate = 1; candidate <= highestNum; candidate += 1) {
+    if (!usedNums.has(candidate)) {
+      return {
+        nextNum: candidate,
+        nextCounterMax: Math.max(highestNum, Number(storedLastNum || 0))
+      };
+    }
+  }
+
+  const nextVal = highestNum + 1;
+  return {
+    nextNum: nextVal,
+    nextCounterMax: nextVal
+  };
+}
 
 function formatWhatsAppLink(rawPhone) {
   if (!rawPhone) return null;
@@ -127,10 +166,6 @@ export default function App() {
 
   const [headlineIndex, setHeadlineIndex] = useState(0);
   const [isHeadlinePaused, setIsHeadlinePaused] = useState(false);
-
-  const [showPassFallback, setShowPassFallback] = useState(false);
-  const [passInput, setPassInput] = useState('');
-  const [manualAdminMode, setManualAdminMode] = useState(false);
 
   const [members, setMembers] = useState([]);
   const [leaders, setLeaders] = useState([]);
@@ -200,7 +235,7 @@ export default function App() {
       ? leaders.find((l) => String(l.email || '').trim().toLowerCase() === userEmail)
       : null;
 
-  const isSuperAdmin = manualAdminMode || isGoogleSuperAdmin;
+  const isSuperAdmin = isGoogleSuperAdmin;
   const isLeader = Boolean(matchedLeader);
   const canCreateLeaders =
     isSuperAdmin || Boolean(isLeader && matchedLeader?.canCreateLeaders);
@@ -286,7 +321,9 @@ export default function App() {
       collection(db, 'members'),
       (snap) => {
         const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-        list.sort((a, b) => Number(a.memberNumber || 0) - Number(b.memberNumber || 0));
+        list.sort(
+          (a, b) => Number(extractMemberNum(a) || 0) - Number(extractMemberNum(b) || 0)
+        );
         setMembers(list);
       },
       (err) => notify(`ممبران لوڈ کرنے میں مسئلہ: ${err.message}`)
@@ -414,7 +451,6 @@ export default function App() {
     try {
       const provider = new GoogleAuthProvider();
       const result = await signInWithPopup(auth, provider);
-      setManualAdminMode(false);
       notify(`خوش آمدید ${result.user?.displayName || result.user?.email}!`);
     } catch (err) {
       notify(`گوگل لاگ ان میں مسئلہ: ${err.message}`);
@@ -422,7 +458,6 @@ export default function App() {
   }
 
   async function handleLogout() {
-    setManualAdminMode(false);
     setActiveSection('member_view');
     setShowAddMemberForm(false);
     setInlineEditState(null);
@@ -437,19 +472,6 @@ export default function App() {
       }
     }
     notify('آپ لاگ آؤٹ ہو چکے ہیں۔');
-  }
-
-  function handleFallbackAdminSubmit(e) {
-    e.preventDefault();
-    if (passInput === FALLBACK_SUPER_ADMIN_PASS) {
-      setManualAdminMode(true);
-      setPassInput('');
-      setShowPassFallback(false);
-      setActiveSection('admin_panel');
-      notify('سپر ایڈمن موڈ فعال ہو گیا ہے۔');
-    } else {
-      notify('غلط پاسورڈ۔');
-    }
   }
 
   function cropImageToCompressedDataUrl(imageElement, activeCrop) {
@@ -892,9 +914,6 @@ export default function App() {
         roleMode === 'leader' && matchedLeader ? String(matchedLeader.leaderCode || '') : '';
       const addedByName = currentAdderName;
 
-      let nextMemberNum = Number(counters.lastMemberNum || 0) + 1;
-      let finalCode = `MN-${nextMemberNum}`;
-
       const memberId = `member_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       const cleanName = String(memberForm.name.trim());
       const cleanAge = String(memberForm.age.trim() || 'درج نہیں');
@@ -906,18 +925,29 @@ export default function App() {
       const createdLabel = String(new Date().toLocaleString('ur-PK'));
       const createdMs = Number(Date.now());
 
+      let assignedNum = 1;
+      let finalCode = 'MN-1';
+
       if (isFirebaseConfigured) {
+        const membersSnap = await getDocs(collection(db, 'members'));
+        const latestMembers = membersSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
         await runTransaction(db, async (transaction) => {
           const metaRef = doc(db, 'meta', 'counters');
           const metaSnap = await transaction.get(metaRef);
-          const currentNum = metaSnap.exists()
+          const storedLast = metaSnap.exists()
             ? Number(metaSnap.data()?.lastMemberNum || 0)
             : 0;
-          nextMemberNum = currentNum + 1;
-          finalCode = `MN-${nextMemberNum}`;
+
+          const { nextNum, nextCounterMax } = getNextAvailableMemberNumber(
+            latestMembers,
+            storedLast
+          );
+          assignedNum = nextNum;
+          finalCode = `MN-${assignedNum}`;
 
           const newMemberDoc = {
-            memberNumber: nextMemberNum,
+            memberNumber: assignedNum,
             code: finalCode,
             leaderCode: addedByLeaderCode,
             name: cleanName,
@@ -932,13 +962,20 @@ export default function App() {
             createdAtMs: createdMs
           };
 
-          transaction.set(metaRef, { lastMemberNum: nextMemberNum }, { merge: true });
+          transaction.set(metaRef, { lastMemberNum: nextCounterMax }, { merge: true });
           transaction.set(doc(db, 'members', memberId), newMemberDoc);
         });
       } else {
+        const { nextNum, nextCounterMax } = getNextAvailableMemberNumber(
+          members,
+          counters.lastMemberNum
+        );
+        assignedNum = nextNum;
+        finalCode = `MN-${assignedNum}`;
+
         const newMemberDoc = {
           id: memberId,
-          memberNumber: nextMemberNum,
+          memberNumber: assignedNum,
           code: finalCode,
           leaderCode: addedByLeaderCode,
           name: cleanName,
@@ -952,8 +989,13 @@ export default function App() {
           createdAt: createdLabel,
           createdAtMs: createdMs
         };
-        setCounters((prev) => ({ ...prev, lastMemberNum: nextMemberNum }));
-        setMembers((prev) => [...prev, newMemberDoc]);
+
+        setCounters((prev) => ({ ...prev, lastMemberNum: nextCounterMax }));
+        setMembers((prev) =>
+          [...prev, newMemberDoc].sort(
+            (a, b) => Number(extractMemberNum(a) || 0) - Number(extractMemberNum(b) || 0)
+          )
+        );
       }
 
       setPreviewCard({
@@ -1874,7 +1916,7 @@ export default function App() {
             </button>
           )}
 
-          {user || manualAdminMode ? (
+          {user ? (
             <button
               type="button"
               onClick={handleLogout}
@@ -1890,79 +1932,24 @@ export default function App() {
               لاگ آؤٹ
             </button>
           ) : (
-            <>
-              <button
-                type="button"
-                onClick={handleGoogleLogin}
-                style={{
-                  padding: '7px 12px',
-                  borderRadius: '8px',
-                  border: 'none',
-                  background: '#2563eb',
-                  color: '#ffffff',
-                  cursor: 'pointer',
-                  fontWeight: 'bold'
-                }}
-              >
-                گوگل لاگ ان
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowPassFallback((prev) => !prev)}
-                style={{
-                  padding: '7px 10px',
-                  borderRadius: '8px',
-                  border: '1px solid #64748b',
-                  background: 'transparent',
-                  color: '#cbd5e1',
-                  cursor: 'pointer',
-                  fontSize: '12px'
-                }}
-              >
-                ایڈمن کی
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={handleGoogleLogin}
+              style={{
+                padding: '7px 12px',
+                borderRadius: '8px',
+                border: 'none',
+                background: '#2563eb',
+                color: '#ffffff',
+                cursor: 'pointer',
+                fontWeight: 'bold'
+              }}
+            >
+              گوگل لاگ ان
+            </button>
           )}
         </div>
       </header>
-
-      {showPassFallback && !manualAdminMode && (
-        <form
-          onSubmit={handleFallbackAdminSubmit}
-          style={{
-            maxWidth: '420px',
-            margin: '14px auto',
-            padding: '14px',
-            background: '#ffffff',
-            borderRadius: '10px',
-            display: 'flex',
-            gap: '8px',
-            boxShadow: '0 2px 8px rgba(0,0,0,0.08)'
-          }}
-        >
-          <input
-            type="password"
-            value={passInput}
-            onChange={(e) => setPassInput(e.target.value)}
-            placeholder="ایڈمن پاسورڈ درج کریں"
-            style={{ flex: 1, padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
-          />
-          <button
-            type="submit"
-            style={{
-              padding: '8px 14px',
-              borderRadius: '6px',
-              border: 'none',
-              background: '#0d1b38',
-              color: '#ffd700',
-              fontWeight: 'bold',
-              cursor: 'pointer'
-            }}
-          >
-            داخل ہوں
-          </button>
-        </form>
-      )}
 
       {statusMessage && (
         <div
