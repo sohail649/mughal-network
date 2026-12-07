@@ -1,0 +1,27 @@
+:root {
+  --urdu-font: 'Noto Nastaliq Urdu', 'Gulzar', 'Jameel Noori Nastaleeq', Tahoma, sans-serif;
+}
+
+html,
+body,
+#root {
+  font-family: var(--urdu-font);
+  line-height: 2.1;
+  direction: rtl;
+}
+
+button,
+input,
+select,
+textarea,
+label {
+  font-family: var(--urdu-font);
+  line-height: 1.9;
+}
+
+.ltr-code {
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-family: Tahoma, Arial, sans-serif;
+  line-height: 1.4;
+}
