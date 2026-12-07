@@ -29,7 +29,43 @@ const LOCAL_MEMBERS_KEY = 'mn_bhikhi_cloud_fallback_members_v1';
 const LOCAL_LEADERS_KEY = 'mn_bhikhi_cloud_fallback_leaders_v1';
 const LOCAL_USERS_KEY = 'mn_bhikhi_cloud_fallback_users_v1';
 const LOCAL_REMOVED_KEY = 'mn_bhikhi_cloud_fallback_removed_v1';
+const LOCAL_FUNDS_KEY = 'mn_bhikhi_cloud_fallback_funds_v1';
+const LOCAL_CONSUMED_FUNDS_KEY = 'mn_bhikhi_cloud_fallback_consumed_funds_v1';
 const LOCAL_COUNTERS_KEY = 'mn_bhikhi_cloud_fallback_counters_v1';
+
+function formatWhatsAppLink(rawPhone) {
+  if (!rawPhone) return null;
+
+  const normalized = String(rawPhone).replace(/[۰-۹٠-٩]/g, (d) =>
+    String('0123456789'[d.charCodeAt(0) & 15])
+  );
+
+  let digits = normalized.replace(/\D/g, '');
+  if (!digits) return null;
+
+  if (digits.startsWith('0092')) {
+    digits = digits.slice(2);
+  } else if (digits.startsWith('0')) {
+    digits = '92' + digits.slice(1);
+  }
+
+  return digits.length >= 10 ? `https://wa.me/${digits}` : null;
+}
+
+function WhatsAppIcon({ size = 15 }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+      style={{ display: 'inline-block', flexShrink: 0 }}
+    >
+      <path d="M20.52 3.48A11.82 11.82 0 0 0 12.07 0C5.5 0 .16 5.34.16 11.9c0 2.1.55 4.15 1.6 5.96L0 24l6.31-1.66a11.86 11.86 0 0 0 5.76 1.47h.01c6.57 0 11.91-5.34 11.91-11.91 0-3.18-1.24-6.17-3.47-8.42zm-8.45 18.32h-.01a9.87 9.87 0 0 1-5.03-1.38l-.36-.21-3.75.98 1-3.65-.24-.38a9.84 9.84 0 0 1-1.51-5.25c0-5.45 4.44-9.89 9.9-9.89 2.64 0 5.12 1.03 6.99 2.9a9.83 9.83 0 0 1 2.89 7c0 5.45-4.44 9.89-9.9 9.89zm5.43-7.41c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.95 1.17-.17.2-.35.22-.65.07-.3-.15-1.26-.46-2.4-1.48-.89-.79-1.49-1.77-1.66-2.07-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.07-.15-.67-1.62-.92-2.22-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.8.37-.27.3-1.05 1.02-1.05 2.5s1.07 2.9 1.22 3.1c.15.2 2.11 3.22 5.11 4.52.71.31 1.27.49 1.7.63.72.23 1.37.2 1.89.12.58-.09 1.76-.72 2.01-1.41.25-.7.25-1.3.17-1.42-.07-.12-.27-.2-.57-.35z" />
+    </svg>
+  );
+}
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -44,6 +80,8 @@ export default function App() {
   const [leaders, setLeaders] = useState([]);
   const [registeredUsers, setRegisteredUsers] = useState([]);
   const [removedHistory, setRemovedHistory] = useState([]);
+  const [fundsList, setFundsList] = useState([]);
+  const [consumedFundsList, setConsumedFundsList] = useState([]);
   const [counters, setCounters] = useState({
     lastMemberNum: 0,
     lastLeaderNum: 0
@@ -54,18 +92,19 @@ export default function App() {
   const [statusMessage, setStatusMessage] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
-  // Edit modal & pending delete
-  const [editingRecord, setEditingRecord] = useState(null);
-  const [editPhoto, setEditPhoto] = useState(null);
-  const [editImgSrc, setEditImgSrc] = useState('');
-  const [editCrop, setEditCrop] = useState();
-  const [editCompletedCrop, setEditCompletedCrop] = useState(null);
-  const editImgRef = useRef(null);
-  const editFileInputRef = useRef(null);
+  const [inlineEditState, setInlineEditState] = useState(null);
+  const [inlineDeleteId, setInlineDeleteId] = useState(null);
 
-  const [pendingDeleteMember, setPendingDeleteMember] = useState(null);
+  const [inlineFundTarget, setInlineFundTarget] = useState(null);
+  const [fundAmountInput, setFundAmountInput] = useState('');
+  const [fundRemarkInput, setFundRemarkInput] = useState('');
 
-  const [showAddMemberForm, setShowAddMemberForm] = useState(false);
+  // کنزیوم فنڈ فارم اسٹیٹ
+  const [showConsumeForm, setShowConsumeForm] = useState(false);
+  const [consumeAmountInput, setConsumeAmountInput] = useState('');
+  const [consumeDetailInput, setConsumeDetailInput] = useState('');
+
+  const [showAddMemberForm, setShowAddMemberForm] = useState(true);
   const [memberForm, setMemberForm] = useState({
     name: '',
     age: '',
@@ -100,14 +139,19 @@ export default function App() {
   }
 
   const userEmail = String(user?.email || '').trim().toLowerCase();
-  const matchedLeader = leaders.find(
-    (l) => String(l.email || '').trim().toLowerCase() === userEmail && userEmail !== ''
-  );
-  const isSuperAdmin =
-    manualAdminMode || (userEmail !== '' && SUPER_ADMIN_EMAILS.includes(userEmail));
+  const isGoogleSuperAdmin = userEmail !== '' && SUPER_ADMIN_EMAILS.includes(userEmail);
+  const matchedLeader =
+    userEmail !== ''
+      ? leaders.find((l) => String(l.email || '').trim().toLowerCase() === userEmail)
+      : null;
+
+  const isSuperAdmin = manualAdminMode || isGoogleSuperAdmin;
   const isLeader = Boolean(matchedLeader);
+  const canCreateLeaders =
+    isSuperAdmin || Boolean(isLeader && matchedLeader?.canCreateLeaders);
   const hasAnyRoleAccess = isSuperAdmin || isLeader;
-  const roleMode = isSuperAdmin ? 'super_admin' : isLeader ? 'leader' : 'member';
+  const roleMode = isSuperAdmin ? 'super_admin' : isLeader ? 'leader' : 'public_visitor';
+
   const currentAdderName =
     roleMode === 'leader' && matchedLeader
       ? String(matchedLeader.name || matchedLeader.leaderCode || 'لیڈر')
@@ -115,9 +159,14 @@ export default function App() {
 
   useEffect(() => {
     if (!hasAnyRoleAccess) {
-      setActiveSection('member_view');
+      if (activeSection !== 'funds_view') {
+        setActiveSection('member_view');
+      }
       setShowAddMemberForm(false);
-      setEditingRecord(null);
+      setInlineEditState(null);
+      setInlineDeleteId(null);
+      setInlineFundTarget(null);
+      setShowConsumeForm(false);
     } else if (activeSection === 'admin_panel' && !isSuperAdmin) {
       setActiveSection('leader_view');
     } else if (activeSection === 'leader_view' && !isLeader && !isSuperAdmin) {
@@ -154,6 +203,10 @@ export default function App() {
         setLeaders(JSON.parse(localStorage.getItem(LOCAL_LEADERS_KEY) || '[]'));
         setRegisteredUsers(JSON.parse(localStorage.getItem(LOCAL_USERS_KEY) || '[]'));
         setRemovedHistory(JSON.parse(localStorage.getItem(LOCAL_REMOVED_KEY) || '[]'));
+        setFundsList(JSON.parse(localStorage.getItem(LOCAL_FUNDS_KEY) || '[]'));
+        setConsumedFundsList(
+          JSON.parse(localStorage.getItem(LOCAL_CONSUMED_FUNDS_KEY) || '[]')
+        );
         setCounters(
           JSON.parse(
             localStorage.getItem(LOCAL_COUNTERS_KEY) ||
@@ -214,6 +267,26 @@ export default function App() {
       (err) => notify(`ہسٹری لوڈ کرنے میں مسئلہ: ${err.message}`)
     );
 
+    const unsubFunds = onSnapshot(
+      collection(db, 'funds'),
+      (snap) => {
+        const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        list.sort((a, b) => Number(b.createdAtMs || 0) - Number(a.createdAtMs || 0));
+        setFundsList(list);
+      },
+      (err) => notify(`فنڈز لوڈ کرنے میں مسئلہ: ${err.message}`)
+    );
+
+    const unsubConsumedFunds = onSnapshot(
+      collection(db, 'consumedFunds'),
+      (snap) => {
+        const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        list.sort((a, b) => Number(b.createdAtMs || 0) - Number(a.createdAtMs || 0));
+        setConsumedFundsList(list);
+      },
+      (err) => notify(`کنزیوم فنڈز لوڈ کرنے میں مسئلہ: ${err.message}`)
+    );
+
     const unsubMeta = onSnapshot(
       doc(db, 'meta', 'counters'),
       (snap) => {
@@ -234,6 +307,8 @@ export default function App() {
       unsubLeaders();
       unsubUsers();
       unsubRemoved();
+      unsubFunds();
+      unsubConsumedFunds();
       unsubMeta();
     };
   }, []);
@@ -260,6 +335,19 @@ export default function App() {
 
   useEffect(() => {
     if (isFirebaseConfigured) return;
+    localStorage.setItem(LOCAL_FUNDS_KEY, JSON.stringify(fundsList));
+  }, [fundsList]);
+
+  useEffect(() => {
+    if (isFirebaseConfigured) return;
+    localStorage.setItem(
+      LOCAL_CONSUMED_FUNDS_KEY,
+      JSON.stringify(consumedFundsList)
+    );
+  }, [consumedFundsList]);
+
+  useEffect(() => {
+    if (isFirebaseConfigured) return;
     localStorage.setItem(LOCAL_COUNTERS_KEY, JSON.stringify(counters));
   }, [counters]);
 
@@ -282,10 +370,10 @@ export default function App() {
     setManualAdminMode(false);
     setActiveSection('member_view');
     setShowAddMemberForm(false);
-    setEditingRecord(null);
-    setEditImgSrc('');
-    setEditPhoto(null);
-    setPendingDeleteMember(null);
+    setInlineEditState(null);
+    setInlineDeleteId(null);
+    setInlineFundTarget(null);
+    setShowConsumeForm(false);
     if (auth && user) {
       try {
         await signOut(auth);
@@ -386,40 +474,149 @@ export default function App() {
     if (fileInputRef.current) fileInputRef.current.value = '';
   }
 
-  function onSelectEditFile(e) {
-    if (e.target.files && e.target.files.length > 0) {
-      setEditCrop(undefined);
-      setEditCompletedCrop(null);
-      const reader = new FileReader();
-      reader.addEventListener('load', () => setEditImgSrc(String(reader.result || '')));
-      reader.readAsDataURL(e.target.files[0]);
+  function openInlineFundBox({ idKey, name, codeText, roleType }) {
+    if (!hasAnyRoleAccess) return;
+    setInlineEditState(null);
+    setInlineDeleteId(null);
+    setInlineFundTarget({
+      id: idKey,
+      name: name || 'نامعلوم',
+      code: codeText || '',
+      roleType: roleType || 'member'
+    });
+    setFundAmountInput('');
+    setFundRemarkInput('');
+  }
+
+  function parseNumericAmount(rawVal) {
+    const normalizedNum = String(rawVal || '').replace(/[۰-۹٠-٩]/g, (d) =>
+      String('0123456789'[d.charCodeAt(0) & 15])
+    );
+    return Number(normalizedNum.replace(/[^\d.]/g, ''));
+  }
+
+  async function handleSaveFundEntry(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    if (!hasAnyRoleAccess || !inlineFundTarget) return;
+
+    const amountNum = parseNumericAmount(fundAmountInput);
+    if (!amountNum || amountNum <= 0) {
+      notify('براہِ کرم درست رقم (روپیز) درج کریں۔');
+      return;
+    }
+
+    setIsSaving(true);
+    try {
+      const nowMs = Number(Date.now());
+      const nowFormatted = String(new Date().toLocaleString('ur-PK'));
+      const fundId = `fund_${nowMs}_${Math.random().toString(36).slice(2, 6)}`;
+
+      const fundRecord = {
+        personId: String(inlineFundTarget.id),
+        personName: String(inlineFundTarget.name),
+        personCode: String(inlineFundTarget.code),
+        personRole: String(inlineFundTarget.roleType),
+        amount: amountNum,
+        remark: String(fundRemarkInput || '').trim(),
+        recordedBy: currentAdderName,
+        createdAt: nowFormatted,
+        createdAtMs: nowMs
+      };
+
+      if (isFirebaseConfigured) {
+        await setDoc(doc(db, 'funds', fundId), fundRecord);
+      } else {
+        setFundsList((prev) => [{ id: fundId, ...fundRecord }, ...prev]);
+      }
+
+      setInlineFundTarget(null);
+      setFundAmountInput('');
+      setFundRemarkInput('');
+      notify(`${fundRecord.personName} کا Rs. ${amountNum.toLocaleString()} فنڈ ایڈ ہو گیا۔`);
+    } catch (err) {
+      notify(`فنڈ محفوظ کرنے میں مسئلہ: ${err.message}`);
+    } finally {
+      setIsSaving(false);
     }
   }
 
-  function onEditImageLoad(e) {
-    const { width, height } = e.currentTarget;
-    const initialCrop = centerCrop(
-      makeAspectCrop({ unit: '%', width: 85 }, 1, width, height),
-      width,
-      height
-    );
-    setEditCrop(initialCrop);
-    setEditCompletedCrop(initialCrop);
+  async function handleSaveConsumedFund(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    if (!hasAnyRoleAccess) return;
+
+    const amountNum = parseNumericAmount(consumeAmountInput);
+    const cleanDetail = String(consumeDetailInput || '').trim();
+
+    if (!amountNum || amountNum <= 0) {
+      notify('براہِ کرم استعمال شدہ رقم (Rs.) درج کریں۔');
+      return;
+    }
+    if (!cleanDetail) {
+      notify('براہِ کرم تفصیل لکھیں کہ فنڈ کس کام پر استعمال کیا گیا۔');
+      return;
+    }
+
+    setIsSaving(true);
+    try {
+      const nowMs = Number(Date.now());
+      const nowFormatted = String(new Date().toLocaleString('ur-PK'));
+      const consumeId = `consume_${nowMs}_${Math.random().toString(36).slice(2, 6)}`;
+
+      const consumeRecord = {
+        amount: amountNum,
+        detail: cleanDetail,
+        consumedBy: currentAdderName,
+        createdAt: nowFormatted,
+        createdAtMs: nowMs
+      };
+
+      if (isFirebaseConfigured) {
+        await setDoc(doc(db, 'consumedFunds', consumeId), consumeRecord);
+      } else {
+        setConsumedFundsList((prev) => [{ id: consumeId, ...consumeRecord }, ...prev]);
+      }
+
+      setConsumeAmountInput('');
+      setConsumeDetailInput('');
+      setShowConsumeForm(false);
+      notify(`Rs. ${amountNum.toLocaleString()} استعمال شدہ فنڈ درج ہو گیا۔`);
+    } catch (err) {
+      notify(`کنزیوم فنڈ محفوظ کرنے میں مسئلہ: ${err.message}`);
+    } finally {
+      setIsSaving(false);
+    }
   }
 
-  function handleApplyEditCrop() {
-    if (!editImgRef.current) return;
-    const activeCrop = editCompletedCrop || editCrop;
-    if (!activeCrop) return;
+  async function handleDeleteFundEntry(fundId) {
+    if (!isSuperAdmin || !fundId) return;
+    try {
+      if (isFirebaseConfigured) {
+        await deleteDoc(doc(db, 'funds', fundId));
+      } else {
+        setFundsList((prev) => prev.filter((f) => f.id !== fundId));
+      }
+      notify('فنڈ ریکارڈ حذف کر دیا گیا ہے۔');
+    } catch (err) {
+      notify(`فنڈ حذف کرنے میں مسئلہ: ${err.message}`);
+    }
+  }
 
-    setEditPhoto(cropImageToCompressedDataUrl(editImgRef.current, activeCrop));
-    setEditImgSrc('');
-    if (editFileInputRef.current) editFileInputRef.current.value = '';
-    notify('ایڈٹ کے لیے نئی تصویر سیٹ ہو گئی ہے۔');
+  async function handleDeleteConsumedFundEntry(consumeId) {
+    if (!isSuperAdmin || !consumeId) return;
+    try {
+      if (isFirebaseConfigured) {
+        await deleteDoc(doc(db, 'consumedFunds', consumeId));
+      } else {
+        setConsumedFundsList((prev) => prev.filter((c) => c.id !== consumeId));
+      }
+      notify('کنزیوم فنڈ ریکارڈ حذف کر دیا گیا ہے۔');
+    } catch (err) {
+      notify(`کنزیوم فنڈ حذف کرنے میں مسئلہ: ${err.message}`);
+    }
   }
 
   async function handleMakeLeaderFromGmail(targetUser) {
-    if (!isSuperAdmin) return;
+    if (!canCreateLeaders) return;
     const cleanEmail = String(targetUser?.email || '').trim().toLowerCase();
     if (!cleanEmail) return;
 
@@ -462,6 +659,7 @@ export default function App() {
             age: 'درج نہیں',
             bloodGroup: 'O+',
             photo: cleanPhoto,
+            canCreateLeaders: false,
             createdAt: createdLabel
           };
 
@@ -479,6 +677,7 @@ export default function App() {
           age: 'درج نہیں',
           bloodGroup: 'O+',
           photo: cleanPhoto,
+          canCreateLeaders: false,
           createdAt: createdLabel
         };
         setCounters((prev) => ({ ...prev, lastLeaderNum: nextLeaderNum }));
@@ -490,6 +689,34 @@ export default function App() {
       notify(`لیڈر بنانے میں مسئلہ: ${err.message}`);
     } finally {
       setIsSaving(false);
+    }
+  }
+
+  async function handleToggleLeaderCreatePermission(leaderObj) {
+    if (!isSuperAdmin || !leaderObj?.id) return;
+    const nextValue = !Boolean(leaderObj.canCreateLeaders);
+
+    try {
+      if (isFirebaseConfigured) {
+        await setDoc(
+          doc(db, 'leaders', leaderObj.id),
+          { canCreateLeaders: nextValue },
+          { merge: true }
+        );
+      } else {
+        setLeaders((prev) =>
+          prev.map((l) =>
+            l.id === leaderObj.id ? { ...l, canCreateLeaders: nextValue } : l
+          )
+        );
+      }
+      notify(
+        nextValue
+          ? `${leaderObj.name} کو نئے لیڈر بنانے کی اجازت دے دی گئی ہے۔`
+          : `${leaderObj.name} سے لیڈر بنانے کی اجازت ختم کر دی گئی ہے۔`
+      );
+    } catch (err) {
+      notify(`پرمیشن اپڈیٹ کرنے میں مسئلہ: ${err.message}`);
     }
   }
 
@@ -507,8 +734,11 @@ export default function App() {
     }
   }
 
-  function startEditMember(m) {
-    setEditingRecord({
+  function startInlineEditMember(m) {
+    if (!hasAnyRoleAccess) return;
+    setInlineDeleteId(null);
+    setInlineFundTarget(null);
+    setInlineEditState({
       kind: 'member',
       id: m.id,
       name: m.name || '',
@@ -517,13 +747,13 @@ export default function App() {
       bloodGroup: m.bloodGroup || 'O+',
       familyNumber: m.familyNumber || ''
     });
-    setEditPhoto(m.photo || null);
-    setEditImgSrc('');
   }
 
-  function startEditLeader(l) {
+  function startInlineEditLeader(l) {
     if (!isSuperAdmin) return;
-    setEditingRecord({
+    setInlineDeleteId(null);
+    setInlineFundTarget(null);
+    setInlineEditState({
       kind: 'leader',
       id: l.id,
       name: l.name || '',
@@ -532,67 +762,59 @@ export default function App() {
       bloodGroup: l.bloodGroup || 'O+',
       familyNumber: ''
     });
-    setEditPhoto(l.photo || null);
-    setEditImgSrc('');
   }
 
-  async function handleSaveEdit(e) {
-    e.preventDefault();
-    if (!editingRecord || !hasAnyRoleAccess) return;
+  async function handleInlineUpdateSave(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    if (!inlineEditState || !hasAnyRoleAccess) return;
 
-    const cleanName = String(editingRecord.name || '').trim();
+    const cleanName = String(inlineEditState.name || '').trim();
     if (!cleanName) {
       notify('نام خالی نہیں ہو سکتا۔');
       return;
     }
 
-    const cleanAge = String(editingRecord.age || '').trim() || 'درج نہیں';
-    const cleanPhone = String(editingRecord.phone || '').trim() || '03XXXXXXXXX';
-    const cleanBlood = String(editingRecord.bloodGroup || '').trim() || 'O+';
-    const cleanFamily = String(editingRecord.familyNumber || '').trim();
-    const cleanPhoto =
-      typeof editPhoto === 'string' && editPhoto.length > 0 ? editPhoto : null;
+    const cleanAge = String(inlineEditState.age || '').trim() || 'درج نہیں';
+    const cleanPhone = String(inlineEditState.phone || '').trim() || '03XXXXXXXXX';
+    const cleanBlood = String(inlineEditState.bloodGroup || '').trim() || 'O+';
+    const cleanFamily = String(inlineEditState.familyNumber || '').trim();
 
     setIsSaving(true);
     try {
-      if (editingRecord.kind === 'leader') {
+      if (inlineEditState.kind === 'leader') {
         if (!isSuperAdmin) return;
         const patch = {
           name: cleanName,
           age: cleanAge,
           phone: cleanPhone,
-          bloodGroup: cleanBlood,
-          photo: cleanPhoto
+          bloodGroup: cleanBlood
         };
         if (isFirebaseConfigured) {
-          await setDoc(doc(db, 'leaders', editingRecord.id), patch, { merge: true });
+          await setDoc(doc(db, 'leaders', inlineEditState.id), patch, { merge: true });
         } else {
           setLeaders((prev) =>
-            prev.map((l) => (l.id === editingRecord.id ? { ...l, ...patch } : l))
+            prev.map((l) => (l.id === inlineEditState.id ? { ...l, ...patch } : l))
           );
         }
-        notify(`لیڈر "${cleanName}" کی تفصیل اور تصویر اپڈیٹ ہو گئی۔`);
+        notify(`لیڈر "${cleanName}" کی تفصیل اپڈیٹ ہو گئی۔`);
       } else {
         const patch = {
           name: cleanName,
           age: cleanAge,
           phone: cleanPhone,
           bloodGroup: cleanBlood,
-          familyNumber: cleanFamily,
-          photo: cleanPhoto
+          familyNumber: cleanFamily
         };
         if (isFirebaseConfigured) {
-          await setDoc(doc(db, 'members', editingRecord.id), patch, { merge: true });
+          await setDoc(doc(db, 'members', inlineEditState.id), patch, { merge: true });
         } else {
           setMembers((prev) =>
-            prev.map((m) => (m.id === editingRecord.id ? { ...m, ...patch } : m))
+            prev.map((m) => (m.id === inlineEditState.id ? { ...m, ...patch } : m))
           );
         }
-        notify(`ممبر "${cleanName}" کی تفصیل اور تصویر اپڈیٹ ہو گئی۔`);
+        notify(`ممبر "${cleanName}" کی تفصیل اپڈیٹ ہو گئی۔`);
       }
-      setEditingRecord(null);
-      setEditImgSrc('');
-      setEditPhoto(null);
+      setInlineEditState(null);
     } catch (err) {
       notify(`اپڈیٹ کرنے میں مسئلہ: ${err.message}`);
     } finally {
@@ -732,7 +954,7 @@ export default function App() {
         setRemovedHistory((prev) => [{ id: member.id, ...removedRecord }, ...prev]);
         setMembers((prev) => prev.filter((m) => m.id !== member.id));
       }
-      setPendingDeleteMember(null);
+      setInlineDeleteId(null);
       notify(`"${member.name}" (${member.code}) ڈیلیٹ کر دیے گئے؛ سپر ایڈمن نوٹیفکیشن میں بھیج دیا گیا ہے۔`);
     } catch (err) {
       notify(`ڈیلیٹ کرنے میں مسئلہ: ${err.message}`);
@@ -779,13 +1001,14 @@ export default function App() {
   }
 
   function selectMemberForCard(m) {
+    if (!hasAnyRoleAccess) return;
     setPreviewCard({
       name: m.name || '',
       age: m.age || '',
       phone: m.phone || '',
       bloodGroup: m.bloodGroup || 'O+',
       familyNumber: m.familyNumber || '',
-      addedBy: m.addedBy || '',
+      addedBy: m.addedBy || 'سپر ایڈمن',
       code: m.code || 'MN-1',
       cardTheme: 'blue'
     });
@@ -793,6 +1016,7 @@ export default function App() {
   }
 
   const downloadCard = () => {
+    if (!hasAnyRoleAccess) return;
     const cardNode = document.getElementById('mughal-card');
     if (!cardNode) return;
 
@@ -851,65 +1075,151 @@ export default function App() {
     addedBy,
     extraFooter,
     onViewCard,
-    onEdit,
-    onAskDelete,
-    showAdminControls = false
+    onStartInlineEdit,
+    onConfirmInlineDelete,
+    showAdminControls = false,
+    showFamilyField = true,
+    roleType = 'member'
   }) {
     const isGold = theme === 'gold';
+    const waUrl = formatWhatsAppLink(phone);
+
+    const isEditingThisCard =
+      Boolean(inlineEditState) && String(inlineEditState.id) === String(idKey);
+    const isDeletingThisCard = String(inlineDeleteId) === String(idKey);
+    const isAddingFundThisCard =
+      Boolean(inlineFundTarget) && String(inlineFundTarget.id) === String(idKey);
+
+    const cardBg = isGold
+      ? 'linear-gradient(155deg, #5c3d00, #9a6b0c, #c89116)'
+      : 'linear-gradient(155deg, #0d1b38, #162b52, #1f3c6e)';
+
+    const borderColor = isGold ? '#ffe58f' : '#e5c158';
+    const headingGold = isGold ? '#fff3b0' : '#ffd700';
+    const subTextColor = isGold ? '#fff8dc' : '#dbeafe';
+    const chipBg = isGold
+      ? 'rgba(255, 248, 220, 0.10)'
+      : 'rgba(255, 255, 255, 0.07)';
+    const chipBorder = isGold
+      ? '1px solid rgba(255, 229, 143, 0.28)'
+      : '1px solid rgba(255, 215, 0, 0.22)';
+
+    const inputStyle = {
+      width: '100%',
+      padding: '4px 7px',
+      borderRadius: '6px',
+      border: '1px solid #ffd700',
+      background: '#ffffff',
+      color: '#0d1b38',
+      fontSize: '12px',
+      fontFamily: URDU_FONT_FAMILY,
+      boxSizing: 'border-box'
+    };
+
+    const renderField = (label, value, editKey = null) => (
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: '6px',
+          padding: '6px 9px',
+          borderRadius: '8px',
+          background: chipBg,
+          border: chipBorder,
+          fontSize: '13px',
+          lineHeight: 2.0,
+          minWidth: 0
+        }}
+      >
+        <span
+          style={{
+            color: headingGold,
+            fontWeight: 'bold',
+            flexShrink: 0
+          }}
+        >
+          {label}:
+        </span>
+        {isEditingThisCard && editKey ? (
+          <input
+            type="text"
+            aria-label={label}
+            value={inlineEditState[editKey] ?? ''}
+            onChange={(e) =>
+              setInlineEditState((prev) => ({ ...prev, [editKey]: e.target.value }))
+            }
+            style={inputStyle}
+          />
+        ) : (
+          <span
+            style={{
+              color: '#ffffff',
+              fontWeight: 500,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap'
+            }}
+          >
+            {value || '---'}
+          </span>
+        )}
+      </div>
+    );
 
     return (
       <div
         key={idKey}
         style={{
           width: '100%',
-          maxWidth: '305px',
+          maxWidth: '340px',
           margin: '0 auto',
-          padding: '16px',
-          borderRadius: '14px',
-          background: isGold
-            ? 'linear-gradient(145deg, #7c5300, #c89116)'
-            : 'linear-gradient(145deg, #162447, #1f4068)',
-          color: '#fff',
+          padding: '18px 16px',
+          borderRadius: '16px',
+          background: cardBg,
+          color: '#ffffff',
           boxSizing: 'border-box',
-          border: isGold ? '2px solid #ffe082' : '2px solid #d4af37',
-          boxShadow: '0 6px 16px rgba(0,0,0,0.12)',
-          fontFamily: URDU_FONT_FAMILY,
-          lineHeight: 2.0
+          border: `2px solid ${borderColor}`,
+          boxShadow: '0 10px 24px rgba(13, 27, 56, 0.22)',
+          fontFamily: URDU_FONT_FAMILY
         }}
       >
         <div
           style={{
-            fontSize: '15px',
+            fontSize: '16px',
             fontWeight: 'bold',
-            color: isGold ? '#fff8d6' : '#ffd700',
-            textAlign: 'center'
+            color: headingGold,
+            textAlign: 'center',
+            lineHeight: 2.1
           }}
         >
           مغل نیٹ ورک - بھکھی
         </div>
+
         <div
           style={{
             fontSize: '12px',
             textAlign: 'center',
-            color: isGold ? '#fff3c4' : '#d9e2ec',
-            marginBottom: '10px'
+            color: subTextColor,
+            marginBottom: '12px',
+            lineHeight: 2.0
           }}
         >
-          {titleLabel}: <strong>{codeText}</strong>
+          {titleLabel}: <strong style={{ color: '#ffffff' }}>{codeText}</strong>
         </div>
 
         <div
           style={{
-            width: '96px',
-            height: '96px',
-            margin: '0 auto 12px',
+            width: '126px',
+            height: '126px',
+            margin: '0 auto 16px',
             borderRadius: '50%',
             overflow: 'hidden',
-            border: isGold ? '3px solid #fff8d6' : '3px solid #ffd700',
-            background: isGold ? '#4d3200' : '#0f1c36',
+            border: `3px solid ${headingGold}`,
+            background: isGold ? '#3b2600' : '#091326',
             display: 'flex',
             alignItems: 'center',
-            justifyContent: 'center'
+            justifyContent: 'center',
+            boxShadow: '0 4px 14px rgba(0, 0, 0, 0.28)'
           }}
         >
           {photo ? (
@@ -919,143 +1229,405 @@ export default function App() {
               style={{ width: '100%', height: '100%', objectFit: 'cover' }}
             />
           ) : (
-            <span style={{ fontSize: '11px', color: '#eee' }}>تصویر نہیں</span>
+            <span style={{ fontSize: '12px', color: subTextColor }}>تصویر نہیں</span>
           )}
         </div>
 
-        <div style={{ textAlign: 'right', lineHeight: 2.0, fontSize: '14px' }}>
-          <div><strong>نام:</strong> {name || '---'}</div>
-          <div><strong>عمر:</strong> {age || '---'}</div>
-          <div><strong>فون:</strong> {phone || '---'}</div>
-          <div><strong>بلڈ گروپ:</strong> {bloodGroup || '---'}</div>
-          {familyNumber && <div><strong>خاندان نمبر:</strong> {familyNumber}</div>}
-          {addedBy && <div><strong>ایڈ کرنے والے:</strong> {addedBy}</div>}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: '1fr 1fr',
+            columnGap: '12px',
+            rowGap: '14px',
+            textAlign: 'right'
+          }}
+        >
+          {renderField('نام', name, 'name')}
+          {renderField('عمر', age, 'age')}
+          {renderField('فون', phone, 'phone')}
+          {renderField('بلڈ گروپ', bloodGroup, 'bloodGroup')}
+          {showFamilyField &&
+            (isEditingThisCard || familyNumber) &&
+            renderField('خاندان', familyNumber, 'familyNumber')}
+          {addedBy && renderField('ایڈ از', addedBy)}
         </div>
 
-        {extraFooter && (
-          <div style={{ marginTop: '8px', fontSize: '11px', opacity: 0.9, lineHeight: 1.8 }}>
-            {extraFooter}
-          </div>
-        )}
-
-        {showAdminControls && (
+        {isEditingThisCard && (
           <div
             style={{
               marginTop: '12px',
               display: 'flex',
-              gap: '6px',
-              justifyContent: 'center',
-              flexWrap: 'wrap'
+              gap: '8px',
+              justifyContent: 'center'
             }}
           >
-            {onViewCard && (
-              <button
-                type="button"
-                onClick={onViewCard}
-                style={{
-                  padding: '6px 10px',
-                  background: '#ffffff',
-                  color: '#162447',
-                  border: 'none',
-                  borderRadius: '6px',
-                  cursor: 'pointer',
-                  fontWeight: 'bold',
-                  fontSize: '12px',
-                  fontFamily: URDU_FONT_FAMILY
-                }}
-              >
-                کارڈ دیکھیں
-              </button>
-            )}
-            {onEdit && (
-              <button
-                type="button"
-                onClick={onEdit}
-                style={{
-                  padding: '6px 10px',
-                  background: '#ffd43b',
-                  color: '#111',
-                  border: 'none',
-                  borderRadius: '6px',
-                  cursor: 'pointer',
-                  fontWeight: 'bold',
-                  fontSize: '12px',
-                  fontFamily: URDU_FONT_FAMILY
-                }}
-              >
-                ایڈٹ
-              </button>
-            )}
-            {onAskDelete && (
-              <button
-                type="button"
-                onClick={onAskDelete}
-                style={{
-                  padding: '6px 10px',
-                  background: '#e03131',
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: '6px',
-                  cursor: 'pointer',
-                  fontWeight: 'bold',
-                  fontSize: '12px',
-                  fontFamily: URDU_FONT_FAMILY
-                }}
-              >
-                ڈیلیٹ
-              </button>
-            )}
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={handleInlineUpdateSave}
+              style={{
+                padding: '6px 14px',
+                borderRadius: '6px',
+                border: 'none',
+                background: '#16a34a',
+                color: '#ffffff',
+                fontWeight: 'bold',
+                cursor: 'pointer',
+                fontSize: '12px'
+              }}
+            >
+              {isSaving ? 'اپ ڈیٹ ہو رہا ہے...' : 'اپ ڈیٹ'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setInlineEditState(null)}
+              style={{
+                padding: '6px 12px',
+                borderRadius: '6px',
+                border: '1px solid #cbd5e1',
+                background: '#ffffff',
+                color: '#0d1b38',
+                fontWeight: 'bold',
+                cursor: 'pointer',
+                fontSize: '12px'
+              }}
+            >
+              منسوخ
+            </button>
           </div>
         )}
+
+        {isDeletingThisCard && (
+          <div
+            style={{
+              marginTop: '12px',
+              padding: '10px',
+              borderRadius: '10px',
+              background: 'rgba(127, 29, 29, 0.92)',
+              border: '1px solid #fca5a5',
+              textAlign: 'center'
+            }}
+          >
+            <div style={{ fontSize: '12px', fontWeight: 'bold', marginBottom: '8px' }}>
+              کیا آپ واقعی "{name}" کو ڈیلیٹ کرنا چاہتے ہیں؟
+            </div>
+            <div style={{ display: 'flex', gap: '8px', justifyContent: 'center' }}>
+              <button
+                type="button"
+                onClick={onConfirmInlineDelete}
+                style={{
+                  padding: '5px 12px',
+                  borderRadius: '6px',
+                  border: 'none',
+                  background: '#ef4444',
+                  color: '#ffffff',
+                  fontWeight: 'bold',
+                  cursor: 'pointer',
+                  fontSize: '12px'
+                }}
+              >
+                کنفرم ڈیلیٹ
+              </button>
+              <button
+                type="button"
+                onClick={() => setInlineDeleteId(null)}
+                style={{
+                  padding: '5px 12px',
+                  borderRadius: '6px',
+                  border: '1px solid #cbd5e1',
+                  background: '#ffffff',
+                  color: '#0d1b38',
+                  fontWeight: 'bold',
+                  cursor: 'pointer',
+                  fontSize: '12px'
+                }}
+              >
+                منسوخ
+              </button>
+            </div>
+          </div>
+        )}
+
+        {isAddingFundThisCard && (
+          <form
+            onSubmit={handleSaveFundEntry}
+            style={{
+              marginTop: '12px',
+              padding: '10px',
+              borderRadius: '10px',
+              background: 'rgba(15, 23, 42, 0.88)',
+              border: '1px solid #ffd700',
+              display: 'grid',
+              gap: '8px'
+            }}
+          >
+            <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#ffd700' }}>
+              {name} کا فنڈ شامل کریں (Rs.)
+            </div>
+            <input
+              type="number"
+              min="1"
+              step="any"
+              value={fundAmountInput}
+              onChange={(e) => setFundAmountInput(e.target.value)}
+              placeholder="رقم روپیز میں لکھیں (Rs.)"
+              required
+              style={{
+                width: '100%',
+                padding: '6px 8px',
+                borderRadius: '6px',
+                border: '1px solid #cbd5e1',
+                background: '#ffffff',
+                color: '#0d1b38',
+                fontSize: '12px',
+                boxSizing: 'border-box'
+              }}
+            />
+            <input
+              type="text"
+              value={fundRemarkInput}
+              onChange={(e) => setFundRemarkInput(e.target.value)}
+              placeholder="ریمارکس / تفصیل (اختیاری)"
+              style={{
+                width: '100%',
+                padding: '6px 8px',
+                borderRadius: '6px',
+                border: '1px solid #cbd5e1',
+                background: '#ffffff',
+                color: '#0d1b38',
+                fontSize: '12px',
+                fontFamily: URDU_FONT_FAMILY,
+                boxSizing: 'border-box'
+              }}
+            />
+            <div style={{ display: 'flex', gap: '8px', justifyContent: 'center' }}>
+              <button
+                type="submit"
+                disabled={isSaving}
+                style={{
+                  padding: '5px 14px',
+                  borderRadius: '6px',
+                  border: 'none',
+                  background: '#16a34a',
+                  color: '#ffffff',
+                  fontWeight: 'bold',
+                  cursor: 'pointer',
+                  fontSize: '12px'
+                }}
+              >
+                {isSaving ? 'ایڈ ہو رہا ہے...' : 'ایڈ'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setInlineFundTarget(null);
+                  setFundAmountInput('');
+                  setFundRemarkInput('');
+                }}
+                style={{
+                  padding: '5px 12px',
+                  borderRadius: '6px',
+                  border: '1px solid #cbd5e1',
+                  background: '#ffffff',
+                  color: '#0d1b38',
+                  fontWeight: 'bold',
+                  cursor: 'pointer',
+                  fontSize: '12px'
+                }}
+              >
+                منسوخ
+              </button>
+            </div>
+          </form>
+        )}
+
+        {waUrl && !isEditingThisCard && (
+          <div
+            style={{
+              marginTop: '12px',
+              display: 'flex',
+              justifyContent: 'center'
+            }}
+          >
+            <a
+              href={waUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '6px 14px',
+                borderRadius: '8px',
+                background: '#25D366',
+                color: '#ffffff',
+                textDecoration: 'none',
+                fontSize: '12px',
+                fontWeight: 'bold',
+                lineHeight: 1.6,
+                boxShadow: '0 2px 6px rgba(37, 211, 102, 0.35)'
+              }}
+            >
+              <WhatsAppIcon size={15} />
+              <span>واٹس ایپ</span>
+            </a>
+          </div>
+        )}
+
+        {extraFooter && (
+          <div
+            style={{
+              marginTop: '10px',
+              fontSize: '11px',
+              color: subTextColor,
+              lineHeight: 2.0,
+              textAlign: 'center'
+            }}
+          >
+            {extraFooter}
+          </div>
+        )}
+
+        {showAdminControls &&
+          hasAnyRoleAccess &&
+          !isEditingThisCard &&
+          !isDeletingThisCard &&
+          !isAddingFundThisCard && (
+            <div
+              style={{
+                marginTop: '14px',
+                display: 'flex',
+                gap: '8px',
+                justifyContent: 'center',
+                flexWrap: 'wrap'
+              }}
+            >
+              {onViewCard && (
+                <button
+                  type="button"
+                  onClick={onViewCard}
+                  style={{
+                    padding: '5px 10px',
+                    borderRadius: '6px',
+                    border: 'none',
+                    background: '#ffd700',
+                    color: '#0d1b38',
+                    fontWeight: 'bold',
+                    cursor: 'pointer',
+                    fontSize: '12px'
+                  }}
+                >
+                  کارڈ دیکھیں
+                </button>
+              )}
+              {onStartInlineEdit && (
+                <button
+                  type="button"
+                  onClick={onStartInlineEdit}
+                  style={{
+                    padding: '5px 10px',
+                    borderRadius: '6px',
+                    border: 'none',
+                    background: '#38bdf8',
+                    color: '#082f49',
+                    fontWeight: 'bold',
+                    cursor: 'pointer',
+                    fontSize: '12px'
+                  }}
+                >
+                  ایڈٹ
+                </button>
+              )}
+              {onConfirmInlineDelete && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInlineEditState(null);
+                    setInlineFundTarget(null);
+                    setInlineDeleteId(idKey);
+                  }}
+                  style={{
+                    padding: '5px 10px',
+                    borderRadius: '6px',
+                    border: 'none',
+                    background: '#ef4444',
+                    color: '#ffffff',
+                    fontWeight: 'bold',
+                    cursor: 'pointer',
+                    fontSize: '12px'
+                  }}
+                >
+                  ڈیلیٹ
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  openInlineFundBox({ idKey, name, codeText, roleType })
+                }
+                style={{
+                  padding: '5px 10px',
+                  borderRadius: '6px',
+                  border: 'none',
+                  background: '#22c55e',
+                  color: '#052e16',
+                  fontWeight: 'bold',
+                  cursor: 'pointer',
+                  fontSize: '12px'
+                }}
+              >
+                ایڈ فنڈ
+              </button>
+            </div>
+          )}
       </div>
     );
   }
 
-  const filteredMembers = members.filter((m) => {
-    if (activeSection === 'leader_view' && roleMode === 'leader' && matchedLeader) {
-      if (m.leaderCode !== matchedLeader.leaderCode) return false;
-    }
-
-    if (activeSection === 'leader_view' && isSuperAdmin && familyFilter !== 'ALL') {
-      if (familyFilter === 'UNASSIGNED') {
-        if (m.familyNumber) return false;
-      } else if (m.familyNumber !== familyFilter) {
-        return false;
-      }
-    }
-
+  const visibleMembers = members.filter((m) => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return true;
-    return (
+    const matchesSearch =
+      !q ||
       String(m.name || '').toLowerCase().includes(q) ||
       String(m.code || '').toLowerCase().includes(q) ||
       String(m.phone || '').toLowerCase().includes(q) ||
-      String(m.bloodGroup || '').toLowerCase().includes(q) ||
-      String(m.familyNumber || '').toLowerCase().includes(q) ||
-      String(m.addedBy || '').toLowerCase().includes(q)
-    );
+      String(m.familyNumber || '').toLowerCase().includes(q);
+
+    const matchesFamily =
+      familyFilter === 'ALL' || String(m.familyNumber || '') === familyFilter;
+
+    return matchesSearch && matchesFamily;
   });
 
   const uniqueFamilies = Array.from(
-    new Set(members.map((m) => m.familyNumber).filter(Boolean))
+    new Set(members.map((m) => String(m.familyNumber || '').trim()).filter(Boolean))
   );
 
-  const leadersInSection =
-    roleMode === 'leader' && matchedLeader
-      ? leaders.filter((l) => l.leaderCode === matchedLeader.leaderCode)
-      : leaders;
+  const sortedFunds = [...fundsList].sort(
+    (a, b) => Number(b.createdAtMs || 0) - Number(a.createdAtMs || 0)
+  );
+  const sortedConsumedFunds = [...consumedFundsList].sort(
+    (a, b) => Number(b.createdAtMs || 0) - Number(a.createdAtMs || 0)
+  );
 
-  const directOrAdminMembers = filteredMembers.filter((m) => !m.leaderCode);
+  const totalCollectedFunds = sortedFunds.reduce(
+    (sum, f) => sum + Number(f.amount || 0),
+    0
+  );
+  const totalConsumedFunds = sortedConsumedFunds.reduce(
+    (sum, c) => sum + Number(c.amount || 0),
+    0
+  );
+  const remainingFunds = totalCollectedFunds - totalConsumedFunds;
 
   if (authLoading) {
     return (
       <div
+        dir="rtl"
         style={{
-          textAlign: 'center',
           padding: '40px',
-          fontFamily: URDU_FONT_FAMILY,
-          lineHeight: 2.1,
-          direction: 'rtl'
+          textAlign: 'center',
+          fontFamily: URDU_FONT_FAMILY
         }}
       >
         لوڈ ہو رہا ہے...
@@ -1063,482 +1635,352 @@ export default function App() {
     );
   }
 
-  if (!user && !manualAdminMode) {
-    return (
-      <div
-        style={{
-          maxWidth: '460px',
-          width: 'calc(100% - 24px)',
-          margin: '32px auto',
-          padding: '24px',
-          borderRadius: '14px',
-          border: '1px solid #cbd5e1',
-          background: '#f8fafc',
-          boxSizing: 'border-box',
-          fontFamily: URDU_FONT_FAMILY,
-          lineHeight: 2.1,
-          direction: 'rtl',
-          textAlign: 'center'
-        }}
-      >
-        <h2 style={{ marginTop: 0, color: '#162447', fontSize: '23px', lineHeight: 2.0 }}>
-          مغل نیٹ ورک - بھکھی
-        </h2>
-        <p style={{ fontSize: '13px', color: '#475569', marginBottom: '18px', lineHeight: 2.0 }}>
-          ایپ دیکھنے کے لیے گوگل اکاؤنٹ سے لاگ ان کریں۔
-        </p>
-
-        {statusMessage && (
-          <div style={{ padding: '10px', background: '#fff3cd', borderRadius: '6px', marginBottom: '14px', fontSize: '13px' }}>
-            {statusMessage}
-          </div>
-        )}
-
-        <button
-          type="button"
-          onClick={handleGoogleLogin}
-          style={{
-            width: '100%',
-            padding: '12px',
-            background: '#1e3c72',
-            color: '#fff',
-            border: 'none',
-            borderRadius: '8px',
-            cursor: 'pointer',
-            fontWeight: 'bold',
-            fontSize: '15px',
-            fontFamily: URDU_FONT_FAMILY,
-            lineHeight: 1.9
-          }}
-        >
-          گوگل کے ذریعے لاگ ان کریں
-        </button>
-
-        <div style={{ marginTop: '14px' }}>
-          <button
-            type="button"
-            onClick={() => setShowPassFallback((p) => !p)}
-            style={{
-              background: 'none',
-              border: 'none',
-              color: '#64748b',
-              fontSize: '12px',
-              cursor: 'pointer',
-              textDecoration: 'underline',
-              fontFamily: URDU_FONT_FAMILY
-            }}
-          >
-            سپر ایڈمن پاسورڈ لاگ ان
-          </button>
-        </div>
-
-        {showPassFallback && (
-          <form onSubmit={handleFallbackAdminSubmit} style={{ marginTop: '10px', display: 'grid', gap: '8px' }}>
-            <input
-              type="password"
-              placeholder="پاسورڈ درج کریں"
-              value={passInput}
-              onChange={(e) => setPassInput(e.target.value)}
-              style={{ padding: '9px', borderRadius: '6px', border: '1px solid #ccc', width: '100%', boxSizing: 'border-box', fontFamily: URDU_FONT_FAMILY }}
-            />
-            <button
-              type="submit"
-              style={{ padding: '9px', background: '#aa771c', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold', fontFamily: URDU_FONT_FAMILY }}
-            >
-              ایڈمن لاگ ان
-            </button>
-          </form>
-        )}
-      </div>
-    );
-  }
-
   return (
     <div
+      dir="rtl"
       style={{
-        padding: '14px',
-        maxWidth: '1060px',
-        margin: 'auto',
-        boxSizing: 'border-box',
+        minHeight: '100vh',
+        background: '#f1f5f9',
         fontFamily: URDU_FONT_FAMILY,
-        lineHeight: 2.1,
-        direction: 'rtl'
+        paddingBottom: '40px'
       }}
     >
-      {/* ٹاپ ہیڈر */}
-      <div
+      <header
         style={{
-          padding: '18px',
-          borderRadius: '14px',
-          background: 'linear-gradient(135deg, #162447, #1f4068)',
-          color: '#fff',
-          marginBottom: '14px',
-          boxShadow: '0 6px 18px rgba(0,0,0,0.12)'
+          background: '#0d1b38',
+          color: '#ffffff',
+          padding: '14px 20px',
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '12px',
+          borderBottom: '3px solid #ffd700'
         }}
       >
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: '10px',
-            marginBottom: '14px'
-          }}
-        >
-          <div>
-            <h1 style={{ margin: 0, fontSize: '23px', color: '#ffd700', lineHeight: 2.0 }}>
-              مغل نیٹ ورک - بھکھی
-            </h1>
-            <small style={{ color: '#e2e8f0', lineHeight: 1.9 }}>
-              {userEmail ? `جی میل: ${userEmail}` : 'سپر ایڈمن سیشن'}
-              {isSuperAdmin ? ' (سپر ایڈمن)' : isLeader ? ` (لیڈر ${matchedLeader.leaderCode})` : ''}
-            </small>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleLogout}
-            style={{
-              padding: '8px 14px',
-              background: '#dc3545',
-              color: '#fff',
-              border: 'none',
-              borderRadius: '6px',
-              cursor: 'pointer',
-              fontWeight: 'bold',
-              fontFamily: URDU_FONT_FAMILY
-            }}
-          >
-            لاگ آؤٹ
-          </button>
+        <div>
+          <h1 style={{ margin: 0, fontSize: '20px', color: '#ffd700' }}>
+            مغل نیٹ ورک - بھکھی
+          </h1>
+          <small style={{ color: '#cbd5e1' }}>
+            {hasAnyRoleAccess
+              ? `لاگ ان: ${currentAdderName} (${roleMode})`
+              : 'پبلک ڈائریکٹری'}
+          </small>
         </div>
 
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
           <button
             type="button"
-            onClick={() => {
-              setActiveSection('member_view');
-              setShowAddMemberForm(false);
-            }}
+            onClick={() => setActiveSection('member_view')}
             style={{
-              flex: '1 1 180px',
-              padding: '11px 16px',
+              padding: '7px 14px',
               borderRadius: '8px',
               border: 'none',
               cursor: 'pointer',
-              fontWeight: 'bold',
-              fontSize: '15px',
-              fontFamily: URDU_FONT_FAMILY,
-              lineHeight: 1.9,
-              background: activeSection === 'member_view' ? '#ffd700' : 'rgba(255,255,255,0.15)',
-              color: activeSection === 'member_view' ? '#162447' : '#fff'
+              background: activeSection === 'member_view' ? '#ffd700' : '#1e293b',
+              color: activeSection === 'member_view' ? '#0d1b38' : '#ffffff',
+              fontWeight: 'bold'
             }}
           >
-            مغل نیٹ ورک - بھکھی
+            ممبران ({members.length})
           </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveSection('funds_view')}
+            style={{
+              padding: '7px 14px',
+              borderRadius: '8px',
+              border: 'none',
+              cursor: 'pointer',
+              background: activeSection === 'funds_view' ? '#ffd700' : '#1e293b',
+              color: activeSection === 'funds_view' ? '#0d1b38' : '#ffffff',
+              fontWeight: 'bold'
+            }}
+          >
+            فنڈز ڈیٹیل ({sortedFunds.length})
+          </button>
+
+          {(isLeader || isSuperAdmin) && (
+            <button
+              type="button"
+              onClick={() => setActiveSection('leader_view')}
+              style={{
+                padding: '7px 14px',
+                borderRadius: '8px',
+                border: 'none',
+                cursor: 'pointer',
+                background: activeSection === 'leader_view' ? '#ffd700' : '#1e293b',
+                color: activeSection === 'leader_view' ? '#0d1b38' : '#ffffff',
+                fontWeight: 'bold'
+              }}
+            >
+              لیڈر پینل
+            </button>
+          )}
 
           {isSuperAdmin && (
             <button
               type="button"
-              onClick={() => {
-                setActiveSection('admin_panel');
-                setShowAddMemberForm(false);
-              }}
+              onClick={() => setActiveSection('admin_panel')}
               style={{
-                flex: '1 1 180px',
-                padding: '11px 16px',
+                padding: '7px 14px',
                 borderRadius: '8px',
                 border: 'none',
                 cursor: 'pointer',
-                fontWeight: 'bold',
-                fontSize: '15px',
-                fontFamily: URDU_FONT_FAMILY,
-                lineHeight: 1.9,
-                background: activeSection === 'admin_panel' ? '#ffd700' : 'rgba(255,255,255,0.15)',
-                color: activeSection === 'admin_panel' ? '#162447' : '#fff'
+                background: activeSection === 'admin_panel' ? '#ffd700' : '#1e293b',
+                color: activeSection === 'admin_panel' ? '#0d1b38' : '#ffffff',
+                fontWeight: 'bold'
               }}
             >
-              ایڈمن پینل {removedHistory.length > 0 ? `(${removedHistory.length})` : ''}
+              سپر ایڈمن ({removedHistory.length})
             </button>
           )}
 
           {hasAnyRoleAccess && (
             <button
               type="button"
-              onClick={() => setActiveSection('leader_view')}
+              onClick={() => setShowAddMemberForm((prev) => !prev)}
               style={{
-                flex: '1 1 180px',
-                padding: '11px 16px',
+                padding: '7px 14px',
                 borderRadius: '8px',
                 border: 'none',
                 cursor: 'pointer',
-                fontWeight: 'bold',
-                fontSize: '15px',
-                fontFamily: URDU_FONT_FAMILY,
-                lineHeight: 1.9,
-                background: activeSection === 'leader_view' ? '#ffd700' : 'rgba(255,255,255,0.15)',
-                color: activeSection === 'leader_view' ? '#162447' : '#fff'
+                background: '#16a34a',
+                color: '#ffffff',
+                fontWeight: 'bold'
               }}
             >
-              لیڈرز سیکشن
+              {showAddMemberForm ? 'فارم بند کریں' : '+ نیا ممبر ایڈ کریں'}
             </button>
           )}
-        </div>
-      </div>
 
-      {/* سپر ایڈمن نوٹیفکیشن */}
-      {isSuperAdmin && removedHistory.length > 0 && (
-        <div
+          {user || manualAdminMode ? (
+            <button
+              type="button"
+              onClick={handleLogout}
+              style={{
+                padding: '7px 12px',
+                borderRadius: '8px',
+                border: '1px solid #94a3b8',
+                background: 'transparent',
+                color: '#ffffff',
+                cursor: 'pointer'
+              }}
+            >
+              لاگ آؤٹ
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={handleGoogleLogin}
+                style={{
+                  padding: '7px 12px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  background: '#2563eb',
+                  color: '#ffffff',
+                  cursor: 'pointer',
+                  fontWeight: 'bold'
+                }}
+              >
+                گوگل لاگ ان
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowPassFallback((prev) => !prev)}
+                style={{
+                  padding: '7px 10px',
+                  borderRadius: '8px',
+                  border: '1px solid #64748b',
+                  background: 'transparent',
+                  color: '#cbd5e1',
+                  cursor: 'pointer',
+                  fontSize: '12px'
+                }}
+              >
+                ایڈمن کی
+              </button>
+            </>
+          )}
+        </div>
+      </header>
+
+      {showPassFallback && !manualAdminMode && (
+        <form
+          onSubmit={handleFallbackAdminSubmit}
           style={{
-            padding: '12px 16px',
-            marginBottom: '14px',
+            maxWidth: '420px',
+            margin: '14px auto',
+            padding: '14px',
+            background: '#ffffff',
             borderRadius: '10px',
-            background: '#fff4e6',
-            border: '1px solid #ffa94d',
-            color: '#7c2d12',
             display: 'flex',
-            flexWrap: 'wrap',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: '10px'
+            gap: '8px',
+            boxShadow: '0 2px 8px rgba(0,0,0,0.08)'
           }}
         >
-          <div style={{ fontSize: '14px', fontWeight: 'bold' }}>
-            نوٹیفکیشن: {removedHistory.length} ممبر ڈیلیٹ کیے گئے ہیں — آپ انہیں دوبارہ ایڈ کر سکتے ہیں یا مستقل ڈیلیٹ کر سکتے ہیں۔
-          </div>
+          <input
+            type="password"
+            value={passInput}
+            onChange={(e) => setPassInput(e.target.value)}
+            placeholder="ایڈمن پاسورڈ درج کریں"
+            style={{ flex: 1, padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
+          />
           <button
-            type="button"
-            onClick={() => setActiveSection('admin_panel')}
+            type="submit"
             style={{
-              padding: '6px 12px',
-              background: '#d9480f',
-              color: '#fff',
-              border: 'none',
+              padding: '8px 14px',
               borderRadius: '6px',
-              cursor: 'pointer',
+              border: 'none',
+              background: '#0d1b38',
+              color: '#ffd700',
               fontWeight: 'bold',
-              fontSize: '12px',
-              fontFamily: URDU_FONT_FAMILY
+              cursor: 'pointer'
             }}
           >
-            نوٹیفکیشن دیکھیں
+            داخل ہوں
           </button>
-        </div>
+        </form>
       )}
 
       {statusMessage && (
         <div
           style={{
-            padding: '10px 14px',
-            marginBottom: '15px',
+            maxWidth: '900px',
+            margin: '14px auto',
+            padding: '10px 16px',
+            background: '#fef9c3',
+            border: '1px solid #eab308',
             borderRadius: '8px',
-            background: '#e7f5ff',
-            border: '1px solid #74c0fc',
-            color: '#1864ab',
+            color: '#713f12',
             fontWeight: 'bold',
-            fontSize: '14px'
+            textAlign: 'center'
           }}
         >
           {statusMessage}
         </div>
       )}
 
-      {/* ڈیلیٹ وارننگ */}
-      {pendingDeleteMember && (
-        <div
+      {hasAnyRoleAccess && showAddMemberForm && (
+        <section
           style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0,0,0,0.5)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '16px',
-            zIndex: 999
+            maxWidth: '900px',
+            margin: '18px auto',
+            padding: '20px',
+            background: '#ffffff',
+            borderRadius: '14px',
+            boxShadow: '0 4px 14px rgba(0,0,0,0.08)'
           }}
         >
-          <div
-            style={{
-              maxWidth: '380px',
-              width: '100%',
-              background: '#fff',
-              borderRadius: '12px',
-              padding: '20px',
-              textAlign: 'center',
-              boxShadow: '0 10px 30px rgba(0,0,0,0.25)',
-              fontFamily: URDU_FONT_FAMILY,
-              lineHeight: 2.0
-            }}
-          >
-            <h3 style={{ marginTop: 0, color: '#c92a2a' }}>کیا آپ واقعی ڈیلیٹ کرنا چاہتے ہیں؟</h3>
-            <p style={{ fontSize: '14px', color: '#334155' }}>
-              ممبر: <strong>{pendingDeleteMember.name}</strong> ({pendingDeleteMember.code})
-            </p>
-            <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', marginTop: '16px' }}>
-              <button
-                type="button"
-                onClick={() => confirmRemoveMember(pendingDeleteMember)}
-                style={{
-                  padding: '9px 18px',
-                  background: '#e03131',
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: '6px',
-                  cursor: 'pointer',
-                  fontWeight: 'bold',
-                  fontFamily: URDU_FONT_FAMILY
-                }}
-              >
-                جی ہاں، ڈیلیٹ کریں
-              </button>
-              <button
-                type="button"
-                onClick={() => setPendingDeleteMember(null)}
-                style={{
-                  padding: '9px 16px',
-                  background: '#e2e8f0',
-                  color: '#1e293b',
-                  border: 'none',
-                  borderRadius: '6px',
-                  cursor: 'pointer',
-                  fontWeight: 'bold',
-                  fontFamily: URDU_FONT_FAMILY
-                }}
-              >
-                نہیں
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ایڈٹ فارم ماڈل */}
-      {editingRecord && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0,0,0,0.55)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '16px',
-            zIndex: 998,
-            overflowY: 'auto'
-          }}
-        >
+          <h2 style={{ marginTop: 0, color: '#0d1b38' }}>نیا ممبر شامل کریں</h2>
           <form
-            onSubmit={handleSaveEdit}
+            onSubmit={handleAddMember}
             style={{
-              maxWidth: '420px',
-              width: '100%',
-              maxHeight: '90vh',
-              overflowY: 'auto',
-              background: '#fff',
-              borderRadius: '12px',
-              padding: '20px',
               display: 'grid',
-              gap: '10px',
-              boxShadow: '0 10px 30px rgba(0,0,0,0.25)',
-              fontFamily: URDU_FONT_FAMILY,
-              lineHeight: 2.0
+              gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+              gap: '12px'
             }}
           >
-            <h3 style={{ margin: 0, color: '#162447' }}>
-              {editingRecord.kind === 'leader' ? 'لیڈر ایڈٹ کریں' : 'ممبر ایڈٹ کریں'}
-            </h3>
+            <input
+              type="text"
+              placeholder="مکمل نام *"
+              value={memberForm.name}
+              onChange={(e) => setMemberForm({ ...memberForm, name: e.target.value })}
+              required
+              style={{ padding: '9px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
+            />
+            <input
+              type="text"
+              placeholder="عمر"
+              value={memberForm.age}
+              onChange={(e) => setMemberForm({ ...memberForm, age: e.target.value })}
+              style={{ padding: '9px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
+            />
+            <input
+              type="text"
+              placeholder="واٹس ایپ / فون نمبر (مثلاً 03001234567)"
+              value={memberForm.phone}
+              onChange={(e) => setMemberForm({ ...memberForm, phone: e.target.value })}
+              style={{ padding: '9px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
+            />
+            <select
+              value={memberForm.bloodGroup}
+              onChange={(e) => setMemberForm({ ...memberForm, bloodGroup: e.target.value })}
+              style={{ padding: '9px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
+            >
+              {['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'].map((bg) => (
+                <option key={bg} value={bg}>
+                  {bg}
+                </option>
+              ))}
+            </select>
+            <input
+              type="text"
+              placeholder="خاندان نمبر"
+              value={memberForm.familyNumber}
+              onChange={(e) =>
+                setMemberForm({ ...memberForm, familyNumber: e.target.value })
+              }
+              style={{ padding: '9px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
+            />
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-              <div
-                style={{
-                  width: '74px',
-                  height: '74px',
-                  borderRadius: '50%',
-                  overflow: 'hidden',
-                  border: '2px solid #1e3c72',
-                  background: '#f1f5f9',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexShrink: 0
-                }}
-              >
-                {editPhoto ? (
-                  <img
-                    src={editPhoto}
-                    alt="Edit preview"
-                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                  />
-                ) : (
-                  <span style={{ fontSize: '11px', color: '#64748b' }}>تصویر نہیں</span>
-                )}
-              </div>
-
-              <div style={{ display: 'grid', gap: '6px', flex: 1 }}>
-                <input
-                  ref={editFileInputRef}
-                  type="file"
-                  accept="image/*"
-                  onChange={onSelectEditFile}
-                  style={{ maxWidth: '100%', fontSize: '12px' }}
-                />
-                {editPhoto && !editImgSrc && (
-                  <button
-                    type="button"
-                    onClick={() => setEditPhoto(null)}
-                    style={{
-                      padding: '4px 10px',
-                      background: '#ffe3e3',
-                      color: '#c92a2a',
-                      border: '1px solid #ffa8a8',
-                      borderRadius: '5px',
-                      cursor: 'pointer',
-                      fontSize: '12px',
-                      width: 'fit-content',
-                      fontFamily: URDU_FONT_FAMILY
-                    }}
-                  >
-                    تصویر ہٹائیں
-                  </button>
-                )}
-              </div>
+            <div style={{ gridColumn: '1 / -1' }}>
+              <label style={{ display: 'block', marginBottom: '6px', fontWeight: 'bold' }}>
+                تصویر منتخب کریں:
+              </label>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={onSelectFile}
+              />
             </div>
 
-            {editImgSrc && (
-              <div style={{ background: '#f8fafc', padding: '10px', borderRadius: '8px', border: '1px solid #1e3c72' }}>
-                <div style={{ fontSize: '12px', fontWeight: 'bold', marginBottom: '6px', color: '#1e3c72' }}>
-                  تصویر کراپ کریں:
-                </div>
+            {imgSrc && (
+              <div style={{ gridColumn: '1 / -1', textAlign: 'center' }}>
                 <ReactCrop
-                  crop={editCrop}
-                  onChange={(c) => setEditCrop(c)}
-                  onComplete={(c) => setEditCompletedCrop(c)}
+                  crop={crop}
+                  onChange={(_, percentCrop) => setCrop(percentCrop)}
+                  onComplete={(c) => setCompletedCrop(c)}
                   aspect={1}
                 >
                   <img
-                    ref={editImgRef}
-                    src={editImgSrc}
-                    onLoad={onEditImageLoad}
-                    alt="Edit crop"
-                    style={{ maxWidth: '100%', maxHeight: '220px', display: 'block', margin: '0 auto' }}
+                    ref={imgRef}
+                    src={imgSrc}
+                    alt="Crop preview"
+                    onLoad={onImageLoad}
+                    style={{ maxHeight: '300px' }}
                   />
                 </ReactCrop>
-                <div style={{ marginTop: '8px', display: 'flex', gap: '8px' }}>
+                <div style={{ marginTop: '10px', display: 'flex', gap: '8px', justifyContent: 'center' }}>
                   <button
                     type="button"
-                    onClick={handleApplyEditCrop}
-                    style={{ padding: '6px 12px', background: '#1e3c72', color: '#fff', border: 'none', borderRadius: '5px', cursor: 'pointer', fontWeight: 'bold', fontSize: '12px', fontFamily: URDU_FONT_FAMILY }}
+                    onClick={handleCrop}
+                    style={{
+                      padding: '7px 14px',
+                      borderRadius: '8px',
+                      border: 'none',
+                      background: '#0d1b38',
+                      color: '#ffd700',
+                      fontWeight: 'bold',
+                      cursor: 'pointer'
+                    }}
                   >
-                    تصویر سیٹ کریں
+                    تصویر کراپ کریں
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setEditImgSrc('');
-                      if (editFileInputRef.current) editFileInputRef.current.value = '';
+                    onClick={handleCancelCrop}
+                    style={{
+                      padding: '7px 14px',
+                      borderRadius: '8px',
+                      border: '1px solid #cbd5e1',
+                      background: '#ffffff',
+                      cursor: 'pointer'
                     }}
-                    style={{ padding: '6px 10px', background: '#eee', color: '#333', border: 'none', borderRadius: '5px', cursor: 'pointer', fontSize: '12px', fontFamily: URDU_FONT_FAMILY }}
                   >
                     منسوخ
                   </button>
@@ -1546,747 +1988,842 @@ export default function App() {
               </div>
             )}
 
-            <input
-              type="text"
-              placeholder="نام"
-              value={editingRecord.name}
-              onChange={(e) => setEditingRecord({ ...editingRecord, name: e.target.value })}
-              style={{ padding: '9px', borderRadius: '6px', border: '1px solid #ccc', fontFamily: URDU_FONT_FAMILY }}
-            />
-            <input
-              type="text"
-              placeholder="عمر"
-              value={editingRecord.age}
-              onChange={(e) => setEditingRecord({ ...editingRecord, age: e.target.value })}
-              style={{ padding: '9px', borderRadius: '6px', border: '1px solid #ccc', fontFamily: URDU_FONT_FAMILY }}
-            />
-            <input
-              type="text"
-              placeholder="موبائل نمبر"
-              value={editingRecord.phone}
-              onChange={(e) => setEditingRecord({ ...editingRecord, phone: e.target.value })}
-              style={{ padding: '9px', borderRadius: '6px', border: '1px solid #ccc', fontFamily: URDU_FONT_FAMILY }}
-            />
-            <input
-              type="text"
-              placeholder="بلڈ گروپ"
-              value={editingRecord.bloodGroup}
-              onChange={(e) => setEditingRecord({ ...editingRecord, bloodGroup: e.target.value })}
-              style={{ padding: '9px', borderRadius: '6px', border: '1px solid #ccc', fontFamily: URDU_FONT_FAMILY }}
-            />
-            {editingRecord.kind === 'member' && (
-              <input
-                type="text"
-                placeholder="خاندان نمبر"
-                value={editingRecord.familyNumber}
-                onChange={(e) =>
-                  setEditingRecord({ ...editingRecord, familyNumber: e.target.value })
-                }
-                style={{ padding: '9px', borderRadius: '6px', border: '1px solid #ccc', fontFamily: URDU_FONT_FAMILY }}
-              />
-            )}
-            <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', marginTop: '6px' }}>
+            <div style={{ gridColumn: '1 / -1', textAlign: 'left' }}>
               <button
                 type="submit"
                 disabled={isSaving}
                 style={{
-                  padding: '8px 16px',
-                  background: '#1e3c72',
-                  color: '#fff',
+                  padding: '10px 22px',
+                  borderRadius: '8px',
                   border: 'none',
-                  borderRadius: '6px',
-                  cursor: 'pointer',
+                  background: '#0d1b38',
+                  color: '#ffd700',
                   fontWeight: 'bold',
-                  fontFamily: URDU_FONT_FAMILY
+                  cursor: 'pointer'
                 }}
               >
-                محفوظ کریں
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingRecord(null);
-                  setEditImgSrc('');
-                  setEditPhoto(null);
-                }}
-                style={{
-                  padding: '8px 14px',
-                  background: '#e2e8f0',
-                  color: '#1e293b',
-                  border: 'none',
-                  borderRadius: '6px',
-                  cursor: 'pointer',
-                  fontFamily: URDU_FONT_FAMILY
-                }}
-              >
-                بند کریں
+                {isSaving ? 'محفوظ ہو رہا ہے...' : 'ممبر محفوظ کریں'}
               </button>
             </div>
           </form>
-        </div>
+        </section>
       )}
 
-      {/* سیکشن 1: مغل نیٹ ورک - بھکھی */}
-      {activeSection === 'member_view' && (
-        <div
-          style={{
-            padding: '18px',
-            borderRadius: '14px',
-            background: '#f8fafc',
-            border: '1px solid #cbd5e1'
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: '12px',
-              marginBottom: '16px',
-              padding: '12px 16px',
-              borderRadius: '10px',
-              background: '#fff',
-              border: '1px solid #e2e8f0'
-            }}
-          >
-            <h2 style={{ margin: 0, color: '#162447', fontSize: '20px' }}>
-              مغل نیٹ ورک - بھکھی
-            </h2>
+      <main style={{ maxWidth: '1200px', margin: '20px auto', padding: '0 16px' }}>
+        {activeSection === 'member_view' && (
+          <>
             <div
               style={{
-                padding: '6px 14px',
-                borderRadius: '20px',
-                background: '#162447',
-                color: '#ffd700',
-                fontWeight: 'bold',
-                fontSize: '14px'
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: '10px',
+                marginBottom: '20px',
+                background: '#ffffff',
+                padding: '12px',
+                borderRadius: '10px'
               }}
             >
-              ٹوٹل ممبرز: {members.length}
-            </div>
-          </div>
-
-          <div style={{ marginBottom: '20px' }}>
-            <input
-              type="text"
-              placeholder="نام، ممبر کوڈ، موبائل نمبر یا بلڈ گروپ سے سرچ کریں..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              style={{
-                width: '100%',
-                padding: '11px 14px',
-                borderRadius: '8px',
-                border: '1px solid #94a3b8',
-                boxSizing: 'border-box',
-                fontSize: '14px',
-                background: '#fff',
-                fontFamily: URDU_FONT_FAMILY
-              }}
-            />
-          </div>
-
-          {filteredMembers.length > 0 ? (
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(255px, 1fr))',
-                gap: '16px'
-              }}
-            >
-              {filteredMembers.map((m) =>
-                renderProfileCard({
-                  idKey: m.id,
-                  theme: 'blue',
-                  titleLabel: 'ممبر کوڈ',
-                  codeText: m.code,
-                  photo: m.photo,
-                  name: m.name,
-                  age: m.age,
-                  phone: m.phone,
-                  bloodGroup: m.bloodGroup,
-                  familyNumber: m.familyNumber,
-                  addedBy: m.addedBy,
-                  showAdminControls: false
-                })
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="نام، کوڈ، فون یا خاندان نمبر سے تلاش کریں..."
+                style={{
+                  flex: 1,
+                  minWidth: '220px',
+                  padding: '8px 12px',
+                  borderRadius: '8px',
+                  border: '1px solid #cbd5e1'
+                }}
+              />
+              {uniqueFamilies.length > 0 && (
+                <select
+                  value={familyFilter}
+                  onChange={(e) => setFamilyFilter(e.target.value)}
+                  style={{
+                    padding: '8px 12px',
+                    borderRadius: '8px',
+                    border: '1px solid #cbd5e1'
+                  }}
+                >
+                  <option value="ALL">تمام خاندان</option>
+                  {uniqueFamilies.map((fam) => (
+                    <option key={fam} value={fam}>
+                      خاندان: {fam}
+                    </option>
+                  ))}
+                </select>
               )}
             </div>
-          ) : (
-            <div style={{ textAlign: 'center', padding: '24px', color: '#64748b' }}>
-              کوئی ممبر کارڈ نہیں ملا۔
-            </div>
-          )}
-        </div>
-      )}
 
-      {/* سیکشن 2: ایڈمن پینل */}
-      {activeSection === 'admin_panel' && isSuperAdmin && (
-        <div
-          style={{
-            padding: '18px',
-            borderRadius: '14px',
-            background: '#fffdf4',
-            border: '2px solid #d4af37'
-          }}
-        >
-          <h2 style={{ marginTop: 0, color: '#8a5d00', fontSize: '20px' }}>
-            ایڈمن پینل — جی میل اکاؤنٹس و لیڈرز
-          </h2>
-
-          <div style={{ display: 'grid', gap: '10px' }}>
-            {registeredUsers.length > 0 ? (
-              registeredUsers.map((u) => {
-                const cleanMail = String(u.email || '').trim().toLowerCase();
-                const assignedLeader = leaders.find(
-                  (l) => String(l.email || '').trim().toLowerCase() === cleanMail
-                );
-                const isAdminMail = SUPER_ADMIN_EMAILS.includes(cleanMail);
-
-                return (
-                  <div
-                    key={u.id || cleanMail}
-                    style={{
-                      display: 'flex',
-                      flexWrap: 'wrap',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      gap: '10px',
-                      padding: '12px 14px',
-                      borderRadius: '8px',
-                      background: '#fff',
-                      border: '1px solid #e2e8f0'
-                    }}
-                  >
-                    <div>
-                      <div style={{ fontWeight: 'bold', color: '#162447' }}>{cleanMail}</div>
-                      <small style={{ color: '#64748b' }}>
-                        نام: {u.displayName || '---'} | آخری لاگ ان: {u.lastLoginAt || '---'}
-                      </small>
-                    </div>
-
-                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-                      {isAdminMail ? (
-                        <span
-                          style={{
-                            padding: '6px 12px',
-                            borderRadius: '6px',
-                            background: '#1e3c72',
-                            color: '#ffd700',
-                            fontWeight: 'bold',
-                            fontSize: '12px'
-                          }}
-                        >
-                          سپر ایڈمن
-                        </span>
-                      ) : assignedLeader ? (
-                        <>
-                          <span
-                            style={{
-                              padding: '6px 12px',
-                              borderRadius: '6px',
-                              background: '#e6fcf5',
-                              color: '#0b7285',
-                              border: '1px solid #66d9e8',
-                              fontWeight: 'bold',
-                              fontSize: '12px'
-                            }}
-                          >
-                            لیڈر ({assignedLeader.leaderCode})
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveLeader(assignedLeader)}
-                            style={{
-                              padding: '6px 12px',
-                              borderRadius: '6px',
-                              border: 'none',
-                              background: '#e03131',
-                              color: '#fff',
-                              cursor: 'pointer',
-                              fontWeight: 'bold',
-                              fontSize: '12px',
-                              fontFamily: URDU_FONT_FAMILY
-                            }}
-                          >
-                            لیڈر ہٹائیں
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={isSaving}
-                          onClick={() => handleMakeLeaderFromGmail(u)}
-                          style={{
-                            padding: '7px 14px',
-                            borderRadius: '6px',
-                            border: 'none',
-                            background: '#aa771c',
-                            color: '#fff',
-                            cursor: 'pointer',
-                            fontWeight: 'bold',
-                            fontSize: '13px',
-                            fontFamily: URDU_FONT_FAMILY
-                          }}
-                        >
-                          میک لیڈر
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })
-            ) : (
-              <div style={{ textAlign: 'center', padding: '20px', color: '#64748b' }}>
-                ابھی تک کسی یوزر کی جی میل ریکارڈ نہیں ہوئی۔
-              </div>
-            )}
-          </div>
-
-          {removedHistory.length > 0 && (
-            <div style={{ marginTop: '24px', padding: '14px', borderRadius: '10px', background: '#fff5f5', border: '1px solid #ffc9c9' }}>
-              <h3 style={{ marginTop: 0, color: '#c92a2a', fontSize: '16px' }}>
-                ڈیلیٹ شدہ ممبران کی اطلاع ({removedHistory.length})
-              </h3>
-              <div style={{ display: 'grid', gap: '8px' }}>
-                {removedHistory.map((item) => (
-                  <div
-                    key={item.id}
-                    style={{
-                      display: 'flex',
-                      flexWrap: 'wrap',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      gap: '10px',
-                      padding: '10px',
-                      background: '#fff',
-                      borderRadius: '6px',
-                      border: '1px solid #ffd8a8'
-                    }}
-                  >
-                    <div>
-                      <strong>{item.name}</strong> ({item.code}) — ڈیلیٹ کرنے والے: {item.removedBy} ({item.removedAt})
-                    </div>
-                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                      <button
-                        type="button"
-                        onClick={() => handleRestoreMember(item)}
-                        style={{ padding: '6px 12px', background: '#2f9e44', color: '#fff', border: 'none', borderRadius: '5px', cursor: 'pointer', fontWeight: 'bold', fontFamily: URDU_FONT_FAMILY }}
-                      >
-                        دوبارہ ایڈ کریں
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handlePermanentDelete(item)}
-                        style={{ padding: '6px 12px', background: '#495057', color: '#fff', border: 'none', borderRadius: '5px', cursor: 'pointer', fontWeight: 'bold', fontFamily: URDU_FONT_FAMILY }}
-                      >
-                        ہمیشہ ڈیلیٹ کریں
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* سیکشن 3: لیڈرز سیکشن */}
-      {activeSection === 'leader_view' && hasAnyRoleAccess && (
-        <div
-          style={{
-            padding: '18px',
-            borderRadius: '14px',
-            background: '#f8fafc',
-            border: '1px solid #cbd5e1'
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: '12px',
-              marginBottom: '16px',
-              padding: '12px 16px',
-              borderRadius: '10px',
-              background: isSuperAdmin ? '#eef3fa' : '#fff9e6',
-              border: '1px solid #cbd5e1'
-            }}
-          >
-            <div>
-              <h2 style={{ margin: 0, color: '#162447', fontSize: '20px' }}>
-                {isSuperAdmin
-                  ? 'سپر ایڈمن — لیڈرز و ممبران ڈیش بورڈ'
-                  : `لیڈر ڈیش بورڈ: ${matchedLeader?.name} (${matchedLeader?.leaderCode})`}
-              </h2>
-              <small style={{ color: '#475569' }}>
-                جی میل: {userEmail || 'ایڈمن'}
-              </small>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setShowAddMemberForm((prev) => !prev)}
-              style={{
-                padding: '9px 16px',
-                background: '#1e3c72',
-                color: '#fff',
-                border: 'none',
-                borderRadius: '8px',
-                cursor: 'pointer',
-                fontWeight: 'bold',
-                fontSize: '14px',
-                fontFamily: URDU_FONT_FAMILY
-              }}
-            >
-              {showAddMemberForm ? 'فارم بند کریں' : '+ ایڈ ممبرز'}
-            </button>
-          </div>
-
-          {showAddMemberForm && (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '20px', alignItems: 'start', marginBottom: '22px' }}>
-              <form
-                onSubmit={handleAddMember}
+            {hasAnyRoleAccess && previewCard.name && (
+              <div
                 style={{
-                  display: 'grid',
-                  gap: '10px',
+                  marginBottom: '24px',
                   padding: '16px',
-                  borderRadius: '10px',
-                  background: '#fff',
-                  border: '1px solid #cbd5e1',
-                  boxSizing: 'border-box'
+                  background: '#ffffff',
+                  borderRadius: '12px',
+                  textAlign: 'center'
                 }}
               >
-                <h3 style={{ margin: 0, color: '#1e3c72', fontSize: '17px' }}>ایڈ ممبرز</h3>
-                <small style={{ color: '#555' }}>
-                  اگلا ممبر نمبر: <strong>MN-{counters.lastMemberNum + 1}</strong> | ایڈ کرنے والے: <strong>{currentAdderName}</strong>
-                </small>
-
-                <input
-                  type="text"
-                  placeholder="ممبر کا پورا نام"
-                  value={memberForm.name}
-                  onChange={(e) => setMemberForm({ ...memberForm, name: e.target.value })}
-                  style={{ padding: '10px', borderRadius: '6px', border: '1px solid #ccc', width: '100%', boxSizing: 'border-box', fontFamily: URDU_FONT_FAMILY }}
-                />
-                <input
-                  type="number"
-                  placeholder="عمر (سال)"
-                  value={memberForm.age}
-                  onChange={(e) => setMemberForm({ ...memberForm, age: e.target.value })}
-                  style={{ padding: '10px', borderRadius: '6px', border: '1px solid #ccc', width: '100%', boxSizing: 'border-box', fontFamily: URDU_FONT_FAMILY }}
-                />
-                <input
-                  type="text"
-                  placeholder="موبائل نمبر (03XXXXXXXXX)"
-                  value={memberForm.phone}
-                  onChange={(e) => setMemberForm({ ...memberForm, phone: e.target.value })}
-                  style={{ padding: '10px', borderRadius: '6px', border: '1px solid #ccc', width: '100%', boxSizing: 'border-box', fontFamily: URDU_FONT_FAMILY }}
-                />
-                <input
-                  type="text"
-                  placeholder="بلڈ گروپ (مثلاً O+)"
-                  value={memberForm.bloodGroup}
-                  onChange={(e) => setMemberForm({ ...memberForm, bloodGroup: e.target.value })}
-                  style={{ padding: '10px', borderRadius: '6px', border: '1px solid #ccc', width: '100%', boxSizing: 'border-box', fontFamily: URDU_FONT_FAMILY }}
-                />
-                <input
-                  type="text"
-                  placeholder="خاندان نمبر (آپشنل)"
-                  value={memberForm.familyNumber}
-                  onChange={(e) => setMemberForm({ ...memberForm, familyNumber: e.target.value })}
-                  style={{ padding: '10px', borderRadius: '6px', border: '1px solid #ccc', width: '100%', boxSizing: 'border-box', fontFamily: URDU_FONT_FAMILY }}
-                />
-
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', paddingTop: '4px' }}>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/*"
-                    onChange={onSelectFile}
-                    style={{ maxWidth: '100%', fontSize: '13px' }}
-                  />
-                  {croppedImage && !imgSrc && (
-                    <button
-                      type="button"
-                      onClick={() => setCroppedImage(null)}
-                      style={{ padding: '4px 10px', background: '#ffe3e3', color: '#c92a2a', border: '1px solid #ffa8a8', borderRadius: '5px', cursor: 'pointer', fontSize: '12px', fontFamily: URDU_FONT_FAMILY }}
-                    >
-                      تصویر ہٹائیں
-                    </button>
-                  )}
+                <div id="mughal-card">
+                  {renderProfileCard({
+                    idKey: 'preview-card',
+                    theme: previewCard.cardTheme || 'blue',
+                    titleLabel: 'ممبر کوڈ',
+                    codeText: previewCard.code,
+                    photo: croppedImage,
+                    name: previewCard.name,
+                    age: previewCard.age,
+                    phone: previewCard.phone,
+                    bloodGroup: previewCard.bloodGroup,
+                    familyNumber: previewCard.familyNumber,
+                    addedBy: previewCard.addedBy || 'سپر ایڈمن'
+                  })}
                 </div>
-
-                {imgSrc && (
-                  <div style={{ background: '#f8fafc', padding: '10px', borderRadius: '8px', border: '1px solid #1e3c72' }}>
-                    <div style={{ fontSize: '13px', fontWeight: 'bold', marginBottom: '6px', color: '#1e3c72' }}>
-                      تصویر کا حصہ منتخب کریں:
-                    </div>
-                    <ReactCrop
-                      crop={crop}
-                      onChange={(c) => setCrop(c)}
-                      onComplete={(c) => setCompletedCrop(c)}
-                      aspect={1}
-                    >
-                      <img
-                        ref={imgRef}
-                        src={imgSrc}
-                        onLoad={onImageLoad}
-                        alt="Crop preview"
-                        style={{ maxWidth: '100%', maxHeight: '260px', display: 'block', margin: '0 auto' }}
-                      />
-                    </ReactCrop>
-                    <div style={{ marginTop: '10px', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                      <button
-                        type="button"
-                        onClick={handleCrop}
-                        style={{ padding: '7px 14px', background: '#1e3c72', color: '#fff', border: 'none', borderRadius: '5px', cursor: 'pointer', fontWeight: 'bold', fontFamily: URDU_FONT_FAMILY }}
-                      >
-                        کراپ سیٹ کریں
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleCancelCrop}
-                        style={{ padding: '7px 12px', background: '#eee', color: '#333', border: 'none', borderRadius: '5px', cursor: 'pointer', fontFamily: URDU_FONT_FAMILY }}
-                      >
-                        منسوخ
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={isSaving}
-                  style={{
-                    padding: '11px',
-                    background: '#1e3c72',
-                    color: '#fff',
-                    border: 'none',
-                    borderRadius: '6px',
-                    cursor: 'pointer',
-                    fontWeight: 'bold',
-                    fontSize: '15px',
-                    fontFamily: URDU_FONT_FAMILY
-                  }}
-                >
-                  {isSaving ? 'محفوظ ہو رہا ہے...' : 'ممبر محفوظ کریں'}
-                </button>
-              </form>
-
-              <div style={{ textAlign: 'center' }}>
-                <div
-                  id="mughal-card"
-                  style={{
-                    width: '100%',
-                    maxWidth: '350px',
-                    minHeight: '450px',
-                    margin: '0 auto',
-                    padding: '20px',
-                    borderRadius: '16px',
-                    background: 'linear-gradient(145deg, #162447, #1f4068)',
-                    color: '#fff',
-                    boxSizing: 'border-box',
-                    border: '2px solid #d4af37',
-                    fontFamily: URDU_FONT_FAMILY,
-                    lineHeight: 2.0
-                  }}
-                >
-                  <div style={{ fontSize: '20px', fontWeight: 'bold', color: '#ffd700' }}>
-                    مغل نیٹ ورک - بھکھی
-                  </div>
-                  <div style={{ fontSize: '13px', color: '#f1f5f9', marginBottom: '12px' }}>
-                    کوڈ: <strong>{previewCard.code}</strong>
-                  </div>
-
-                  <div
-                    style={{
-                      width: '112px',
-                      height: '112px',
-                      margin: '0 auto 14px',
-                      borderRadius: '50%',
-                      overflow: 'hidden',
-                      border: '3px solid #ffd700',
-                      background: '#0f1c36',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center'
-                    }}
-                  >
-                    {croppedImage ? (
-                      <img src={croppedImage} alt="Preview" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                    ) : (
-                      <span style={{ fontSize: '12px', color: '#ccc' }}>تصویر نہیں</span>
-                    )}
-                  </div>
-
-                  <div style={{ textAlign: 'right', lineHeight: 2.0, fontSize: '15px' }}>
-                    <div><strong>نام:</strong> {previewCard.name || '---'}</div>
-                    <div><strong>عمر:</strong> {previewCard.age || '---'}</div>
-                    <div><strong>فون:</strong> {previewCard.phone || '---'}</div>
-                    <div><strong>بلڈ گروپ:</strong> {previewCard.bloodGroup || '---'}</div>
-                    {previewCard.familyNumber && (
-                      <div><strong>خاندان نمبر:</strong> {previewCard.familyNumber}</div>
-                    )}
-                    <div><strong>ایڈ کرنے والے:</strong> {previewCard.addedBy || currentAdderName}</div>
-                  </div>
-                </div>
-
                 <button
                   type="button"
                   onClick={downloadCard}
                   style={{
                     marginTop: '12px',
-                    padding: '10px 18px',
-                    background: '#2b8a3e',
-                    color: '#fff',
+                    padding: '8px 18px',
+                    borderRadius: '8px',
                     border: 'none',
-                    borderRadius: '6px',
-                    cursor: 'pointer',
+                    background: '#0d1b38',
+                    color: '#ffd700',
                     fontWeight: 'bold',
-                    width: '100%',
-                    maxWidth: '350px',
-                    fontFamily: URDU_FONT_FAMILY
+                    cursor: 'pointer'
                   }}
                 >
                   کارڈ ڈاؤن لوڈ کریں (PNG)
                 </button>
               </div>
-            </div>
-          )}
-
-          <div style={{ marginBottom: '18px', display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
-            <input
-              type="text"
-              placeholder="نام، کوڈ، فون یا بلڈ گروپ سے تلاش کریں..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              style={{ flex: '1 1 220px', padding: '10px', borderRadius: '6px', border: '1px solid #ccc', boxSizing: 'border-box', background: '#fff', fontFamily: URDU_FONT_FAMILY }}
-            />
-            {isSuperAdmin && (
-              <select
-                value={familyFilter}
-                onChange={(e) => setFamilyFilter(e.target.value)}
-                style={{ padding: '10px', borderRadius: '6px', border: '1px solid #ccc', minWidth: '150px', background: '#fff', fontFamily: URDU_FONT_FAMILY }}
-              >
-                <option value="ALL">تمام خاندان</option>
-                <option value="UNASSIGNED">بغیر خاندان نمبر</option>
-                {uniqueFamilies.map((fam) => (
-                  <option key={fam} value={fam}>
-                    خاندان: {fam}
-                  </option>
-                ))}
-              </select>
             )}
-          </div>
 
-          {isSuperAdmin && directOrAdminMembers.length > 0 && (
-            <div style={{ marginBottom: '24px' }}>
-              <h3 style={{ color: '#1f4068', fontSize: '16px', marginBottom: '12px' }}>
-                مین نیٹ ورک ممبران ({directOrAdminMembers.length})
-              </h3>
+            {visibleMembers.length === 0 ? (
+              <div
+                style={{
+                  textAlign: 'center',
+                  padding: '40px',
+                  background: '#ffffff',
+                  borderRadius: '12px',
+                  color: '#64748b'
+                }}
+              >
+                کوئی ممبر ریکارڈ نہیں ملا۔
+              </div>
+            ) : (
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fill, minmax(255px, 1fr))',
-                  gap: '16px'
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))',
+                  gap: '20px'
                 }}
               >
-                {directOrAdminMembers.map((m) =>
+                {visibleMembers.map((m) =>
                   renderProfileCard({
                     idKey: m.id,
                     theme: 'blue',
                     titleLabel: 'ممبر کوڈ',
-                    codeText: m.code,
+                    codeText: m.code || `MN-${m.memberNumber || ''}`,
                     photo: m.photo,
                     name: m.name,
                     age: m.age,
                     phone: m.phone,
                     bloodGroup: m.bloodGroup,
                     familyNumber: m.familyNumber,
-                    addedBy: m.addedBy,
-                    showAdminControls: true,
-                    extraFooter: `تاریخ: ${m.createdAt || ''}`,
+                    addedBy: m.addedBy || 'سپر ایڈمن',
+                    roleType: 'member',
+                    showAdminControls: hasAnyRoleAccess,
                     onViewCard: () => selectMemberForCard(m),
-                    onEdit: () => startEditMember(m),
-                    onAskDelete: () => setPendingDeleteMember(m)
+                    onStartInlineEdit: () => startInlineEditMember(m),
+                    onConfirmInlineDelete: () => confirmRemoveMember(m)
+                  })
+                )}
+              </div>
+            )}
+          </>
+        )}
+
+        {activeSection === 'funds_view' && (
+          <div style={{ display: 'grid', gap: '20px' }}>
+            {/* ٹاپ سمری اور کنزیوم فنڈ بٹن */}
+            <div style={{ background: '#ffffff', padding: '20px', borderRadius: '14px' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '12px',
+                  marginBottom: '16px'
+                }}
+              >
+                <h2 style={{ margin: 0, color: '#0d1b38' }}>فنڈز ڈیٹیل اور خلاصہ</h2>
+
+                {hasAnyRoleAccess && (
+                  <button
+                    type="button"
+                    onClick={() => setShowConsumeForm((prev) => !prev)}
+                    style={{
+                      padding: '8px 16px',
+                      borderRadius: '8px',
+                      border: 'none',
+                      background: '#ea580c',
+                      color: '#ffffff',
+                      fontWeight: 'bold',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {showConsumeForm ? 'کنزیوم فارم بند کریں' : 'کنزیوم فنڈ'}
+                  </button>
+                )}
+              </div>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+                  gap: '12px'
+                }}
+              >
+                <div
+                  style={{
+                    padding: '14px',
+                    borderRadius: '10px',
+                    background: '#0d1b38',
+                    color: '#ffffff',
+                    border: '2px solid #ffd700'
+                  }}
+                >
+                  <div style={{ fontSize: '12px', color: '#cbd5e1' }}>
+                    باقی بچا ہوا ٹوٹل فنڈ
+                  </div>
+                  <div style={{ fontSize: '20px', fontWeight: 'bold', color: '#ffd700' }}>
+                    Rs. {remainingFunds.toLocaleString()}
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    padding: '14px',
+                    borderRadius: '10px',
+                    background: '#f0fdf4',
+                    color: '#14532d',
+                    border: '1px solid #86efac'
+                  }}
+                >
+                  <div style={{ fontSize: '12px' }}>کل جمع شدہ فنڈ</div>
+                  <div style={{ fontSize: '18px', fontWeight: 'bold' }}>
+                    Rs. {totalCollectedFunds.toLocaleString()}
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    padding: '14px',
+                    borderRadius: '10px',
+                    background: '#fff7ed',
+                    color: '#7c2d12',
+                    border: '1px solid #fdba74'
+                  }}
+                >
+                  <div style={{ fontSize: '12px' }}>کل استعمال شدہ (کنزیوم) فنڈ</div>
+                  <div style={{ fontSize: '18px', fontWeight: 'bold' }}>
+                    Rs. {totalConsumedFunds.toLocaleString()}
+                  </div>
+                </div>
+              </div>
+
+              {hasAnyRoleAccess && showConsumeForm && (
+                <form
+                  onSubmit={handleSaveConsumedFund}
+                  style={{
+                    marginTop: '16px',
+                    padding: '16px',
+                    borderRadius: '12px',
+                    background: '#fff7ed',
+                    border: '1px solid #fb923c',
+                    display: 'grid',
+                    gap: '10px'
+                  }}
+                >
+                  <div style={{ fontWeight: 'bold', color: '#9a3412' }}>
+                    استعمال شدہ (کنزیوم) فنڈ درج کریں
+                  </div>
+                  <input
+                    type="number"
+                    min="1"
+                    step="any"
+                    value={consumeAmountInput}
+                    onChange={(e) => setConsumeAmountInput(e.target.value)}
+                    placeholder="استعمال شدہ رقم (Rs.) *"
+                    required
+                    style={{
+                      padding: '8px 12px',
+                      borderRadius: '8px',
+                      border: '1px solid #cbd5e1',
+                      background: '#ffffff'
+                    }}
+                  />
+                  <textarea
+                    rows={2}
+                    value={consumeDetailInput}
+                    onChange={(e) => setConsumeDetailInput(e.target.value)}
+                    placeholder="تفصیل لکھیں کہ یہ فنڈ کس کام پر استعمال کیا گیا ہے *"
+                    required
+                    style={{
+                      padding: '8px 12px',
+                      borderRadius: '8px',
+                      border: '1px solid #cbd5e1',
+                      background: '#ffffff',
+                      fontFamily: URDU_FONT_FAMILY
+                    }}
+                  />
+                  <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+                    <button
+                      type="button"
+                      onClick={() => setShowConsumeForm(false)}
+                      style={{
+                        padding: '7px 14px',
+                        borderRadius: '8px',
+                        border: '1px solid #cbd5e1',
+                        background: '#ffffff',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      منسوخ
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSaving}
+                      style={{
+                        padding: '7px 18px',
+                        borderRadius: '8px',
+                        border: 'none',
+                        background: '#ea580c',
+                        color: '#ffffff',
+                        fontWeight: 'bold',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {isSaving ? 'محفوظ ہو رہا ہے...' : 'کنزیوم فنڈ ایڈ کریں'}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+
+            {/* جمع شدہ فنڈز کی لسٹ */}
+            <div style={{ background: '#ffffff', padding: '20px', borderRadius: '14px' }}>
+              <h3 style={{ marginTop: 0, color: '#0d1b38' }}>
+                جمع شدہ فنڈز کی تفصیل ({sortedFunds.length})
+              </h3>
+              {sortedFunds.length === 0 ? (
+                <p style={{ color: '#64748b', textAlign: 'center', padding: '16px' }}>
+                  ابھی کوئی فنڈ ریکارڈ شامل نہیں کیا گیا۔
+                </p>
+              ) : (
+                <div style={{ display: 'grid', gap: '12px' }}>
+                  {sortedFunds.map((f, idx) => (
+                    <div
+                      key={f.id || idx}
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '12px',
+                        padding: '12px 16px',
+                        borderRadius: '10px',
+                        background: idx === 0 ? '#f0fdf4' : '#f8fafc',
+                        border: idx === 0 ? '2px solid #22c55e' : '1px solid #e2e8f0'
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontSize: '15px', fontWeight: 'bold', color: '#0d1b38' }}>
+                          {f.personName}{' '}
+                          {f.personCode && (
+                            <span style={{ color: '#475569', fontSize: '13px' }}>
+                              ({f.personCode})
+                            </span>
+                          )}
+                          {idx === 0 && (
+                            <span
+                              style={{
+                                marginRight: '8px',
+                                padding: '2px 8px',
+                                borderRadius: '6px',
+                                background: '#16a34a',
+                                color: '#ffffff',
+                                fontSize: '11px'
+                              }}
+                            >
+                              تازہ ترین
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: '12px', color: '#475569', marginTop: '4px' }}>
+                          تاریخ و وقت: <strong>{f.createdAt}</strong>
+                          {f.remark ? ` | تفصیل: ${f.remark}` : ''}
+                          {hasAnyRoleAccess && f.recordedBy ? ` | درج از: ${f.recordedBy}` : ''}
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                        <span
+                          style={{
+                            padding: '6px 14px',
+                            borderRadius: '8px',
+                            background: '#0d1b38',
+                            color: '#ffd700',
+                            fontWeight: 'bold',
+                            fontSize: '15px'
+                          }}
+                        >
+                          Rs. {Number(f.amount || 0).toLocaleString()}
+                        </span>
+
+                        {isSuperAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteFundEntry(f.id)}
+                            style={{
+                              padding: '6px 10px',
+                              borderRadius: '6px',
+                              border: 'none',
+                              background: '#ef4444',
+                              color: '#ffffff',
+                              fontWeight: 'bold',
+                              cursor: 'pointer',
+                              fontSize: '12px'
+                            }}
+                          >
+                            ختم
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* کنزیوم / استعمال شدہ فنڈز کی لسٹ */}
+            <div style={{ background: '#ffffff', padding: '20px', borderRadius: '14px' }}>
+              <h3 style={{ marginTop: 0, color: '#9a3412' }}>
+                استعمال شدہ (کنزیوم) فنڈز کی تفصیل ({sortedConsumedFunds.length})
+              </h3>
+              {sortedConsumedFunds.length === 0 ? (
+                <p style={{ color: '#64748b', textAlign: 'center', padding: '16px' }}>
+                  ابھی کوئی فنڈ استعمال نہیں کیا گیا۔
+                </p>
+              ) : (
+                <div style={{ display: 'grid', gap: '12px' }}>
+                  {sortedConsumedFunds.map((c, idx) => (
+                    <div
+                      key={c.id || idx}
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '12px',
+                        padding: '12px 16px',
+                        borderRadius: '10px',
+                        background: idx === 0 ? '#fff7ed' : '#f8fafc',
+                        border: idx === 0 ? '2px solid #fb923c' : '1px solid #e2e8f0'
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontSize: '15px', fontWeight: 'bold', color: '#7c2d12' }}>
+                          {c.detail}
+                          {idx === 0 && (
+                            <span
+                              style={{
+                                marginRight: '8px',
+                                padding: '2px 8px',
+                                borderRadius: '6px',
+                                background: '#ea580c',
+                                color: '#ffffff',
+                                fontSize: '11px'
+                              }}
+                            >
+                              تازہ ترین
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: '12px', color: '#475569', marginTop: '4px' }}>
+                          تاریخ و وقت: <strong>{c.createdAt}</strong>
+                          {c.consumedBy ? ` | استعمال از: ${c.consumedBy}` : ''}
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                        <span
+                          style={{
+                            padding: '6px 14px',
+                            borderRadius: '8px',
+                            background: '#7c2d12',
+                            color: '#ffedd5',
+                            fontWeight: 'bold',
+                            fontSize: '15px'
+                          }}
+                        >
+                          - Rs. {Number(c.amount || 0).toLocaleString()}
+                        </span>
+
+                        {isSuperAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteConsumedFundEntry(c.id)}
+                            style={{
+                              padding: '6px 10px',
+                              borderRadius: '6px',
+                              border: 'none',
+                              background: '#ef4444',
+                              color: '#ffffff',
+                              fontWeight: 'bold',
+                              cursor: 'pointer',
+                              fontSize: '12px'
+                            }}
+                          >
+                            ختم
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {activeSection === 'leader_view' && (isLeader || isSuperAdmin) && (
+          <div style={{ display: 'grid', gap: '20px' }}>
+            <div style={{ background: '#ffffff', padding: '18px', borderRadius: '12px' }}>
+              <h2 style={{ marginTop: 0 }}>لیڈرز کی فہرست ({leaders.length})</h2>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))',
+                  gap: '18px'
+                }}
+              >
+                {leaders.map((l) =>
+                  renderProfileCard({
+                    idKey: l.id,
+                    theme: 'gold',
+                    titleLabel: 'لیڈر کوڈ',
+                    codeText: l.leaderCode || `L-${l.leaderNumber || ''}`,
+                    photo: l.photo,
+                    name: l.name,
+                    age: l.age,
+                    phone: l.phone,
+                    bloodGroup: l.bloodGroup,
+                    roleType: 'leader',
+                    showFamilyField: false,
+                    extraFooter: [
+                      l.email ? `ای میل: ${l.email}` : null,
+                      l.canCreateLeaders ? 'پرمیشن: لیڈر بنا سکتا ہے' : null
+                    ]
+                      .filter(Boolean)
+                      .join(' | '),
+                    showAdminControls: isSuperAdmin,
+                    onStartInlineEdit: () => startInlineEditLeader(l),
+                    onConfirmInlineDelete: () => handleRemoveLeader(l)
                   })
                 )}
               </div>
             </div>
-          )}
 
-          {leadersInSection.map((leader) => {
-            const leaderMembers = filteredMembers.filter(
-              (m) => m.leaderCode === leader.leaderCode
-            );
-
-            return (
-              <div
-                key={leader.id}
-                style={{
-                  marginBottom: '26px',
-                  paddingTop: '14px',
-                  borderTop: '2px dashed #cbd5e1'
-                }}
-              >
-                <div style={{ marginBottom: '16px' }}>
-                  {renderProfileCard({
-                    idKey: leader.id,
-                    theme: 'gold',
-                    titleLabel: 'لیڈر کوڈ',
-                    codeText: leader.leaderCode,
-                    photo: leader.photo,
-                    name: leader.name,
-                    age: leader.age,
-                    phone: leader.phone,
-                    bloodGroup: leader.bloodGroup,
-                    showAdminControls: isSuperAdmin,
-                    extraFooter: `ای میل: ${leader.email || '---'} | ممبران: ${leaderMembers.length}`,
-                    onEdit: isSuperAdmin ? () => startEditLeader(leader) : undefined
-                  })}
-                </div>
-
-                {leaderMembers.length > 0 ? (
-                  <div
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fill, minmax(255px, 1fr))',
-                      gap: '16px'
-                    }}
-                  >
-                    {leaderMembers.map((m) =>
-                      renderProfileCard({
-                        idKey: m.id,
-                        theme: 'blue',
-                        titleLabel: 'ممبر کوڈ',
-                        codeText: m.code,
-                        photo: m.photo,
-                        name: m.name,
-                        age: m.age,
-                        phone: m.phone,
-                        bloodGroup: m.bloodGroup,
-                        familyNumber: m.familyNumber,
-                        addedBy: m.addedBy,
-                        showAdminControls: true,
-                        extraFooter: `تاریخ: ${m.createdAt || ''}`,
-                        onViewCard: () => selectMemberForCard(m),
-                        onEdit: () => startEditMember(m),
-                        onAskDelete: () => setPendingDeleteMember(m)
-                      })
-                    )}
-                  </div>
+            {canCreateLeaders && (
+              <div style={{ background: '#ffffff', padding: '18px', borderRadius: '12px' }}>
+                <h2 style={{ marginTop: 0 }}>
+                  نیا لیڈر بنائیں ({registeredUsers.length})
+                </h2>
+                {registeredUsers.length === 0 ? (
+                  <p style={{ color: '#64748b' }}>ابھی کوئی یوزر لاگ ان نہیں ہوا۔</p>
                 ) : (
-                  <div style={{ textAlign: 'center', fontSize: '13px', color: '#64748b' }}>
-                    اس لیڈر کے تحت ابھی کوئی ممبر شامل نہیں ہے۔
+                  <div style={{ display: 'grid', gap: '10px' }}>
+                    {registeredUsers.map((u) => {
+                      const alreadyLeader = leaders.some(
+                        (l) => String(l.email || '').trim().toLowerCase() === u.email
+                      );
+                      return (
+                        <div
+                          key={u.id || u.email}
+                          style={{
+                            display: 'flex',
+                            flexWrap: 'wrap',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: '10px',
+                            padding: '10px 14px',
+                            border: '1px solid #e2e8f0',
+                            borderRadius: '8px'
+                          }}
+                        >
+                          <div>
+                            <strong>{u.displayName}</strong> — <span>{u.email}</span>
+                          </div>
+                          {alreadyLeader ? (
+                            <span style={{ color: '#16a34a', fontWeight: 'bold' }}>
+                              ✓ پہلے سے لیڈر ہے
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleMakeLeaderFromGmail(u)}
+                              style={{
+                                padding: '6px 12px',
+                                borderRadius: '6px',
+                                border: 'none',
+                                background: '#0d1b38',
+                                color: '#ffd700',
+                                fontWeight: 'bold',
+                                cursor: 'pointer'
+                              }}
+                            >
+                              لیڈر بنائیں
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
-            );
-          })}
-        </div>
-      )}
+            )}
+          </div>
+        )}
+
+        {activeSection === 'admin_panel' && isSuperAdmin && (
+          <div style={{ display: 'grid', gap: '24px' }}>
+            <div style={{ background: '#ffffff', padding: '18px', borderRadius: '12px' }}>
+              <h2 style={{ marginTop: 0 }}>موجودہ لیڈرز ({leaders.length})</h2>
+              {leaders.length === 0 ? (
+                <p style={{ color: '#64748b' }}>ابھی کوئی لیڈر موجود نہیں ہے۔</p>
+              ) : (
+                <div style={{ display: 'grid', gap: '10px' }}>
+                  {leaders.map((leader) => (
+                    <div
+                      key={leader.id}
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '10px',
+                        padding: '10px 14px',
+                        border: '1px solid #e2e8f0',
+                        borderRadius: '8px'
+                      }}
+                    >
+                      <div>
+                        <strong>{leader.name}</strong> ({leader.leaderCode}) —{' '}
+                        <span>{leader.email}</span>
+                        {leader.canCreateLeaders && (
+                          <span
+                            style={{
+                              marginRight: '8px',
+                              color: '#15803d',
+                              fontWeight: 'bold',
+                              fontSize: '12px'
+                            }}
+                          >
+                            (لیڈر بنانے کی اجازت فعال)
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleLeaderCreatePermission(leader)}
+                          style={{
+                            padding: '6px 12px',
+                            borderRadius: '6px',
+                            border: 'none',
+                            background: leader.canCreateLeaders ? '#f59e0b' : '#2563eb',
+                            color: leader.canCreateLeaders ? '#0d1b38' : '#ffffff',
+                            fontWeight: 'bold',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          {leader.canCreateLeaders
+                            ? 'لیڈر بنانے کی اجازت ختم کریں'
+                            : 'لیڈر بنانے کی اجازت دیں'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveLeader(leader)}
+                          style={{
+                            padding: '6px 12px',
+                            borderRadius: '6px',
+                            border: 'none',
+                            background: '#ef4444',
+                            color: '#ffffff',
+                            fontWeight: 'bold',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          لیڈر سے ہٹائیں
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div style={{ background: '#ffffff', padding: '18px', borderRadius: '12px' }}>
+              <h2 style={{ marginTop: 0 }}>لاگ ان شدہ گوگل یوزرز ({registeredUsers.length})</h2>
+              {registeredUsers.length === 0 ? (
+                <p style={{ color: '#64748b' }}>ابھی کوئی یوزر لاگ ان نہیں ہوا۔</p>
+              ) : (
+                <div style={{ display: 'grid', gap: '10px' }}>
+                  {registeredUsers.map((u) => {
+                    const alreadyLeader = leaders.some(
+                      (l) => String(l.email || '').trim().toLowerCase() === u.email
+                    );
+                    return (
+                      <div
+                        key={u.id || u.email}
+                        style={{
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: '10px',
+                          padding: '10px 14px',
+                          border: '1px solid #e2e8f0',
+                          borderRadius: '8px'
+                        }}
+                      >
+                        <div>
+                          <strong>{u.displayName}</strong> — <span>{u.email}</span>
+                        </div>
+                        {alreadyLeader ? (
+                          <span style={{ color: '#16a34a', fontWeight: 'bold' }}>
+                            ✓ پہلے سے لیڈر ہے
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleMakeLeaderFromGmail(u)}
+                            style={{
+                              padding: '6px 12px',
+                              borderRadius: '6px',
+                              border: 'none',
+                              background: '#0d1b38',
+                              color: '#ffd700',
+                              fontWeight: 'bold',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            لیڈر بنائیں
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div style={{ background: '#ffffff', padding: '18px', borderRadius: '12px' }}>
+              <h2 style={{ marginTop: 0 }}>ڈیلیٹ شدہ ممبران کی ہسٹری ({removedHistory.length})</h2>
+              {removedHistory.length === 0 ? (
+                <p style={{ color: '#64748b' }}>کوئی ڈیلیٹ شدہ ریکارڈ موجود نہیں۔</p>
+              ) : (
+                <div style={{ display: 'grid', gap: '10px' }}>
+                  {removedHistory.map((item) => {
+                    const itemWaUrl = formatWhatsAppLink(item.phone);
+                    return (
+                      <div
+                        key={item.id}
+                        style={{
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: '10px',
+                          padding: '10px 14px',
+                          border: '1px solid #fecdd3',
+                          background: '#fff1f2',
+                          borderRadius: '8px'
+                        }}
+                      >
+                        <div>
+                          <strong>{item.name}</strong> ({item.code}) — فون: {item.phone}
+                          <div style={{ fontSize: '12px', color: '#475569' }}>
+                            ڈیلیٹ کرنے والا: {item.removedBy} | وقت: {item.removedAt}
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                          {itemWaUrl && (
+                            <a
+                              href={itemWaUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '5px',
+                                padding: '6px 10px',
+                                borderRadius: '6px',
+                                background: '#25D366',
+                                color: '#ffffff',
+                                textDecoration: 'none',
+                                fontWeight: 'bold',
+                                fontSize: '12px'
+                              }}
+                            >
+                              <WhatsAppIcon size={14} />
+                              <span>واٹس ایپ</span>
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleRestoreMember(item)}
+                            style={{
+                              padding: '6px 12px',
+                              borderRadius: '6px',
+                              border: 'none',
+                              background: '#16a34a',
+                              color: '#ffffff',
+                              fontWeight: 'bold',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            بحال کریں
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handlePermanentDelete(item)}
+                            style={{
+                              padding: '6px 12px',
+                              borderRadius: '6px',
+                              border: 'none',
+                              background: '#dc2626',
+                              color: '#ffffff',
+                              fontWeight: 'bold',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            ہمیشہ کے لیے ختم
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </main>
     </div>
   );
 }
