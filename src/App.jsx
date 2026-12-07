@@ -22,6 +22,59 @@ const isFirebaseConfigured = Boolean(app && db);
 const URDU_FONT_FAMILY =
   "'Noto Nastaliq Urdu', 'Gulzar', 'Jameel Noori Nastaleeq', Tahoma, sans-serif";
 
+const TOP_HEADLINE_QUOTES = [
+  'بکھرو نہیں، مغلو اکٹھے ہو جاؤ — ایک آواز، ایک طاقت!',
+  'اتحاد میں برکت ہے، مل جل کر چلیں گے تو منزل قریب ہوگی!',
+  'وہ قومیں بکھر گئیں جنہوں نے اتحاد نہیں کیا!',
+  'مغلو ایک ہو جاؤ، تبھی ہر میدان میں مضبوط مقابلہ کر پاؤ گے!',
+  'الگ الگ تنکے کمزور ہوتے ہیں، جڑ جائیں تو مضبوط رسی بن جاتے ہیں!',
+  'ایک آواز، ایک پہچان، ایک مضبوط مغل نیٹ ورک!',
+  'اتحاد وہ طاقت ہے جسے کوئی توڑ نہیں سکتا!',
+  'اپنوں کا ساتھ مضبوط رکھو، مشکل وقت خود آسان ہو جائے گا!',
+  'تفرقہ کمزوری ہے، اتحاد ہی اصل کامیابی کی کنجی ہے!',
+  'جب ہم اکٹھے کھڑے ہوں گے تو کوئی ہمیں پیچھے نہیں دھکیل سکے گا!',
+  'اتحاد سے ہی عزت، وقار اور اجتماعی طاقت پیدا ہوتی ہے!',
+  'بکھری ہوئی طاقت ضائع ہو جاتی ہے، جڑی ہوئی طاقت تاریخ بناتی ہے!',
+  'مغلو یکجا ہو جاؤ، ایک دوسرے کا سہارا بنو!',
+  'جہاں اتحاد ہوتا ہے، وہاں راستے خود بنتے چلے جاتے ہیں!',
+  'ایک ہاتھ سے تالی نہیں بجتی، مل کر چلیں گے تو بات بنے گی!',
+  'اتحاد کا دامن تھام لو، کوئی سازش کامیاب نہیں ہوگی!',
+  'جو قوم ایک رہتی ہے، زمانہ اس کا احترام کرتا ہے!',
+  'مخالفت نہیں، میل ملاپ اور اتحاد سے آگے بڑھنا ہے!',
+  'مضبوط رشتے اور مضبوط اتحاد ہی ہماری اصل میراث ہے!',
+  'ایک صف میں کھڑے ہو جاؤ، ہر چیلنج چھوٹا لگنے لگے گا!',
+  'اتحاد کے بغیر کوئی قدم دیرپا نہیں ہوتا!',
+  'آؤ سب مل کر ایک مضبوط اور بااعتماد برادری بنائیں!',
+  'اتحاد سے دل جڑتے ہیں اور دلوں سے قومیں بنتی ہیں!',
+  'ناراضگیاں مٹاؤ، اتحاد بڑھاؤ، آگے بڑھتے جاؤ!',
+  'متحد رہو گے تو محفوظ رہو گے، بکھرو گے تو کھو جاؤ گے!',
+  'ایک مقصد، ایک جذبہ، اور مضبوط اتحاد!',
+  'اتحاد ہی وہ روشنی ہے جو اندھیروں کو مٹا دیتی ہے!',
+  'جب ہم ایک ہوں گے تو ہماری آواز دور تک سنی جائے گی!',
+  'مل کر کام کرنے میں ہی اصل برکت اور کامیابی ہے!',
+  'اتحاد کی زنجیر مضبوط کرو، ہر کڑی قیمتی ہے!',
+  'ٹوٹے ہوئے ٹکڑے بکھر جاتے ہیں، جڑی ہوئی چٹان کھڑی رہتی ہے!',
+  'اتحاد سے حوصلہ بڑھتا ہے اور حوصلے سے فتوحات ملتی ہیں!',
+  'مغلو متحد ہو جاؤ، اپنے حق اور وقار کے لیے ایک بنو!',
+  'اتحاد ہماری کمزوری نہیں، ہماری سب سے بڑی طاقت ہے!',
+  'جہاں اتفاق اور اتحاد ہو، وہاں ترقی کا دروازہ کھلتا ہے!',
+  'ایک دوسرے کا ہاتھ تھام لو، سفر آسان ہو جائے گا!',
+  'اتحاد کے سائے تلے ہر طوفان کا سامنا کیا جا سکتا ہے!',
+  'بکھرنے کا انجام زوال ہے، جڑنے کا انجام عروج ہے!',
+  'اتحاد کی قدر کرو، یہی ہمیں ایک مضبوط شناخت دیتا ہے!',
+  'مل جل کر سوچو، مل جل کر سنوارو، ایک ہو کر دکھاؤ!',
+  'جب ایک دل اور ایک سوچ ہو تو کوئی رکاوٹ نہیں رہتی!',
+  'اتحاد کا پیغام گھر گھر پہنچاؤ، ایکتا کو عام کرو!',
+  'مضبوط اتحاد ہی ہر میدان میں سبقت لے جانے کا راز ہے!',
+  'آپس کی محبت اور اتحاد سے ہی گھر اور برادری مضبوط ہوتے ہیں!',
+  'ایک ساتھ کھڑے ہونے کا نام ہی طاقت ہے!',
+  'اتحاد میں وہ کشش ہے جو سب کو ایک لڑی میں پرو دیتی ہے!',
+  'جو مل کر چلتے ہیں، وہ کبھی تنہا نہیں رہتے!',
+  'اتحاد کو اپنا شعار بناؤ، ہر مشکل حل ہو جائے گی!',
+  'ایک ہو جاؤ تاکہ کوئی بھی ہماری طاقت کو کم نہ سمجھ سکے!',
+  'اتحاد زندہ باد — مغلو اکٹھے ہو جاؤ، ایک آواز، ایک طاقت!'
+];
+
 const SUPER_ADMIN_EMAILS = ['sohailasgharwd@gmail.com'];
 const FALLBACK_SUPER_ADMIN_PASS = 's3444124649';
 
@@ -72,6 +125,9 @@ export default function App() {
   const [authLoading, setAuthLoading] = useState(true);
   const [activeSection, setActiveSection] = useState('member_view');
 
+  const [headlineIndex, setHeadlineIndex] = useState(0);
+  const [isHeadlinePaused, setIsHeadlinePaused] = useState(false);
+
   const [showPassFallback, setShowPassFallback] = useState(false);
   const [passInput, setPassInput] = useState('');
   const [manualAdminMode, setManualAdminMode] = useState(false);
@@ -99,7 +155,6 @@ export default function App() {
   const [fundAmountInput, setFundAmountInput] = useState('');
   const [fundRemarkInput, setFundRemarkInput] = useState('');
 
-  // کنزیوم فنڈ فارم اسٹیٹ
   const [showConsumeForm, setShowConsumeForm] = useState(false);
   const [consumeAmountInput, setConsumeAmountInput] = useState('');
   const [consumeDetailInput, setConsumeDetailInput] = useState('');
@@ -1116,11 +1171,12 @@ export default function App() {
       boxSizing: 'border-box'
     };
 
-    const renderField = (label, value, editKey = null) => (
+    const renderField = (label, value, editKey = null, allowFullWrap = false) => (
       <div
+        title={value || ''}
         style={{
           display: 'flex',
-          alignItems: 'center',
+          alignItems: allowFullWrap ? 'flex-start' : 'center',
           gap: '6px',
           padding: '6px 9px',
           borderRadius: '8px',
@@ -1128,7 +1184,8 @@ export default function App() {
           border: chipBorder,
           fontSize: '13px',
           lineHeight: 2.0,
-          minWidth: 0
+          minWidth: 0,
+          gridColumn: allowFullWrap ? '1 / -1' : 'auto'
         }}
       >
         <span
@@ -1155,9 +1212,11 @@ export default function App() {
             style={{
               color: '#ffffff',
               fontWeight: 500,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap'
+              whiteSpace: allowFullWrap ? 'normal' : 'nowrap',
+              overflowWrap: 'anywhere',
+              wordBreak: 'break-word',
+              overflow: allowFullWrap ? 'visible' : 'hidden',
+              textOverflow: allowFullWrap ? 'clip' : 'ellipsis'
             }}
           >
             {value || '---'}
@@ -1242,7 +1301,7 @@ export default function App() {
             textAlign: 'right'
           }}
         >
-          {renderField('نام', name, 'name')}
+          {renderField('نام', name, 'name', true)}
           {renderField('عمر', age, 'age')}
           {renderField('فون', phone, 'phone')}
           {renderField('بلڈ گروپ', bloodGroup, 'bloodGroup')}
@@ -1620,6 +1679,8 @@ export default function App() {
   );
   const remainingFunds = totalCollectedFunds - totalConsumedFunds;
 
+  const activeHeadlineQuote = TOP_HEADLINE_QUOTES[headlineIndex] || TOP_HEADLINE_QUOTES[0];
+
   if (authLoading) {
     return (
       <div
@@ -1645,6 +1706,63 @@ export default function App() {
         paddingBottom: '40px'
       }}
     >
+      <style>{`
+        @keyframes mnTickerScroll {
+          0% { transform: translateX(-100%); }
+          100% { transform: translateX(100%); }
+        }
+      `}</style>
+
+      <div
+        onMouseEnter={() => setIsHeadlinePaused(true)}
+        onMouseLeave={() => setIsHeadlinePaused(false)}
+        style={{
+          background: 'linear-gradient(90deg, #7f1d1d, #991b1b, #7f1d1d)',
+          color: '#ffffff',
+          borderBottom: '1px solid #ffd700',
+          padding: '6px 12px',
+          overflow: 'hidden',
+          whiteSpace: 'nowrap',
+          display: 'flex',
+          alignItems: 'center',
+          gap: '10px',
+          fontFamily: URDU_FONT_FAMILY
+        }}
+      >
+        <span
+          style={{
+            background: '#ffd700',
+            color: '#0d1b38',
+            fontWeight: 'bold',
+            fontSize: '12px',
+            padding: '2px 10px',
+            borderRadius: '6px',
+            flexShrink: 0
+          }}
+        >
+          اتحاد ({headlineIndex + 1}/{TOP_HEADLINE_QUOTES.length})
+        </span>
+
+        <div style={{ overflow: 'hidden', flex: 1 }}>
+          <div
+            key={headlineIndex}
+            onAnimationIteration={() =>
+              setHeadlineIndex((prev) => (prev + 1) % TOP_HEADLINE_QUOTES.length)
+            }
+            style={{
+              display: 'inline-block',
+              fontSize: '13px',
+              fontWeight: 'bold',
+              color: '#fffbeb',
+              animation: 'mnTickerScroll 11s linear infinite',
+              animationPlayState: isHeadlinePaused ? 'paused' : 'running'
+            }}
+          >
+            {activeHeadlineQuote}
+          </div>
+        </div>
+      </div>
+
       <header
         style={{
           background: '#0d1b38',
@@ -2147,7 +2265,6 @@ export default function App() {
 
         {activeSection === 'funds_view' && (
           <div style={{ display: 'grid', gap: '20px' }}>
-            {/* ٹاپ سمری اور کنزیوم فنڈ بٹن */}
             <div style={{ background: '#ffffff', padding: '20px', borderRadius: '14px' }}>
               <div
                 style={{
@@ -2314,7 +2431,6 @@ export default function App() {
               )}
             </div>
 
-            {/* جمع شدہ فنڈز کی لسٹ */}
             <div style={{ background: '#ffffff', padding: '20px', borderRadius: '14px' }}>
               <h3 style={{ marginTop: 0, color: '#0d1b38' }}>
                 جمع شدہ فنڈز کی تفصیل ({sortedFunds.length})
@@ -2409,7 +2525,6 @@ export default function App() {
               )}
             </div>
 
-            {/* کنزیوم / استعمال شدہ فنڈز کی لسٹ */}
             <div style={{ background: '#ffffff', padding: '20px', borderRadius: '14px' }}>
               <h3 style={{ marginTop: 0, color: '#9a3412' }}>
                 استعمال شدہ (کنزیوم) فنڈز کی تفصیل ({sortedConsumedFunds.length})
