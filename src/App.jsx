@@ -76,6 +76,9 @@ const TOP_HEADLINE_QUOTES = [
   'اتحاد زندہ باد — مغلو اکٹھے ہو جاؤ، ایک آواز، ایک طاقت!'
 ];
 
+const FOOTER_TICKER_TEXT =
+  'یہ نیٹ ورک صرف سچ، حق اور انصاف کے ساتھ کھڑا ہے؛ کسی بھی غلط کام یا غلط رویے کا کبھی ساتھ نہیں دے گا۔';
+
 const SUPER_ADMIN_EMAILS = ['sohailasgharwd@gmail.com'];
 
 const LOCAL_MEMBERS_KEY = 'mn_bhikhi_cloud_fallback_members_v1';
@@ -184,6 +187,12 @@ export default function App() {
   const [isSaving, setIsSaving] = useState(false);
 
   const [inlineEditState, setInlineEditState] = useState(null);
+  const [editImgSrc, setEditImgSrc] = useState('');
+  const [editCrop, setEditCrop] = useState();
+  const [editCompletedCrop, setEditCompletedCrop] = useState(null);
+  const editImgRef = useRef(null);
+  const editFileInputRef = useRef(null);
+
   const [inlineDeleteId, setInlineDeleteId] = useState(null);
 
   const [inlineFundTarget, setInlineFundTarget] = useState(null);
@@ -247,6 +256,18 @@ export default function App() {
       ? String(matchedLeader.name || matchedLeader.leaderCode || 'لیڈر')
       : 'سپر ایڈمن';
 
+  function resetInlineEditPhotoState() {
+    setEditImgSrc('');
+    setEditCrop(undefined);
+    setEditCompletedCrop(null);
+    if (editFileInputRef.current) editFileInputRef.current.value = '';
+  }
+
+  function clearInlineEdit() {
+    setInlineEditState(null);
+    resetInlineEditPhotoState();
+  }
+
   useEffect(() => {
     if (!hasAnyRoleAccess) {
       if (activeSection !== 'funds_view') {
@@ -254,6 +275,9 @@ export default function App() {
       }
       setShowAddMemberForm(false);
       setInlineEditState(null);
+      setEditImgSrc('');
+      setEditCrop(undefined);
+      setEditCompletedCrop(null);
       setInlineDeleteId(null);
       setInlineFundTarget(null);
       setShowConsumeForm(false);
@@ -460,7 +484,7 @@ export default function App() {
   async function handleLogout() {
     setActiveSection('member_view');
     setShowAddMemberForm(false);
-    setInlineEditState(null);
+    clearInlineEdit();
     setInlineDeleteId(null);
     setInlineFundTarget(null);
     setShowConsumeForm(false);
@@ -551,15 +575,50 @@ export default function App() {
     if (fileInputRef.current) fileInputRef.current.value = '';
   }
 
-  function openInlineFundBox({ idKey, name, codeText, roleType }) {
+  function onSelectEditFile(e) {
+    if (e.target.files && e.target.files.length > 0) {
+      setEditCrop(undefined);
+      setEditCompletedCrop(null);
+      const reader = new FileReader();
+      reader.addEventListener('load', () =>
+        setEditImgSrc(String(reader.result || ''))
+      );
+      reader.readAsDataURL(e.target.files[0]);
+    }
+  }
+
+  function onEditImageLoad(e) {
+    const { width, height } = e.currentTarget;
+    const initialCrop = centerCrop(
+      makeAspectCrop({ unit: '%', width: 85 }, 1, width, height),
+      width,
+      height
+    );
+    setEditCrop(initialCrop);
+    setEditCompletedCrop(initialCrop);
+  }
+
+  function handleApplyEditCrop() {
+    if (!editImgRef.current || !inlineEditState) return;
+    const activeCrop = editCompletedCrop || editCrop;
+    if (!activeCrop) return;
+
+    const newPhotoUrl = cropImageToCompressedDataUrl(editImgRef.current, activeCrop);
+    setInlineEditState((prev) => (prev ? { ...prev, photo: newPhotoUrl } : prev));
+    resetInlineEditPhotoState();
+    notify('نئی تصویر کراپ ہو کر کارڈ میں سیٹ ہو گئی ہے۔');
+  }
+
+  function openInlineFundBox({ idKey, name, codeText, roleType, photo }) {
     if (!hasAnyRoleAccess) return;
-    setInlineEditState(null);
+    clearInlineEdit();
     setInlineDeleteId(null);
     setInlineFundTarget({
       id: idKey,
       name: name || 'نامعلوم',
       code: codeText || '',
-      roleType: roleType || 'member'
+      roleType: roleType || 'member',
+      photo: photo || null
     });
     setFundAmountInput('');
     setFundRemarkInput('');
@@ -593,6 +652,7 @@ export default function App() {
         personName: String(inlineFundTarget.name),
         personCode: String(inlineFundTarget.code),
         personRole: String(inlineFundTarget.roleType),
+        personPhoto: inlineFundTarget.photo || null,
         amount: amountNum,
         remark: String(fundRemarkInput || '').trim(),
         recordedBy: currentAdderName,
@@ -815,6 +875,7 @@ export default function App() {
     if (!hasAnyRoleAccess) return;
     setInlineDeleteId(null);
     setInlineFundTarget(null);
+    resetInlineEditPhotoState();
     setInlineEditState({
       kind: 'member',
       id: m.id,
@@ -822,7 +883,8 @@ export default function App() {
       age: m.age || '',
       phone: m.phone || '',
       bloodGroup: m.bloodGroup || 'O+',
-      familyNumber: m.familyNumber || ''
+      familyNumber: m.familyNumber || '',
+      photo: m.photo || null
     });
   }
 
@@ -830,6 +892,7 @@ export default function App() {
     if (!isSuperAdmin) return;
     setInlineDeleteId(null);
     setInlineFundTarget(null);
+    resetInlineEditPhotoState();
     setInlineEditState({
       kind: 'leader',
       id: l.id,
@@ -837,7 +900,8 @@ export default function App() {
       age: l.age || '',
       phone: l.phone || '',
       bloodGroup: l.bloodGroup || 'O+',
-      familyNumber: ''
+      familyNumber: '',
+      photo: l.photo || null
     });
   }
 
@@ -849,6 +913,14 @@ export default function App() {
     if (!cleanName) {
       notify('نام خالی نہیں ہو سکتا۔');
       return;
+    }
+
+    let finalPhoto = inlineEditState.photo || null;
+    if (editImgSrc && editImgRef.current) {
+      const activeCrop = editCompletedCrop || editCrop;
+      if (activeCrop) {
+        finalPhoto = cropImageToCompressedDataUrl(editImgRef.current, activeCrop);
+      }
     }
 
     const cleanAge = String(inlineEditState.age || '').trim() || 'درج نہیں';
@@ -864,7 +936,8 @@ export default function App() {
           name: cleanName,
           age: cleanAge,
           phone: cleanPhone,
-          bloodGroup: cleanBlood
+          bloodGroup: cleanBlood,
+          photo: finalPhoto
         };
         if (isFirebaseConfigured) {
           await setDoc(doc(db, 'leaders', inlineEditState.id), patch, { merge: true });
@@ -873,14 +946,15 @@ export default function App() {
             prev.map((l) => (l.id === inlineEditState.id ? { ...l, ...patch } : l))
           );
         }
-        notify(`لیڈر "${cleanName}" کی تفصیل اپڈیٹ ہو گئی۔`);
+        notify(`لیڈر "${cleanName}" کی تفصیل اور تصویر اپڈیٹ ہو گئی۔`);
       } else {
         const patch = {
           name: cleanName,
           age: cleanAge,
           phone: cleanPhone,
           bloodGroup: cleanBlood,
-          familyNumber: cleanFamily
+          familyNumber: cleanFamily,
+          photo: finalPhoto
         };
         if (isFirebaseConfigured) {
           await setDoc(doc(db, 'members', inlineEditState.id), patch, { merge: true });
@@ -889,9 +963,12 @@ export default function App() {
             prev.map((m) => (m.id === inlineEditState.id ? { ...m, ...patch } : m))
           );
         }
-        notify(`ممبر "${cleanName}" کی تفصیل اپڈیٹ ہو گئی۔`);
+        if (previewCard.code && previewCard.name === cleanName) {
+          setCroppedImage(finalPhoto);
+        }
+        notify(`ممبر "${cleanName}" کی تفصیل اور تصویر اپڈیٹ ہو گئی۔`);
       }
-      setInlineEditState(null);
+      clearInlineEdit();
     } catch (err) {
       notify(`اپڈیٹ کرنے میں مسئلہ: ${err.message}`);
     } finally {
@@ -1158,6 +1235,38 @@ export default function App() {
     image.src = blobURL;
   };
 
+  function renderPersonAvatar({ photo, name, size = 44, borderColor = '#ffd700' }) {
+    return (
+      <div
+        style={{
+          width: `${size}px`,
+          height: `${size}px`,
+          borderRadius: '50%',
+          overflow: 'hidden',
+          border: `2px solid ${borderColor}`,
+          background: '#0d1b38',
+          color: '#ffd700',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          flexShrink: 0,
+          fontWeight: 'bold',
+          fontSize: `${Math.max(12, Math.round(size * 0.36))}px`
+        }}
+      >
+        {photo ? (
+          <img
+            src={photo}
+            alt={name || 'تصویر'}
+            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+          />
+        ) : (
+          <span>{String(name || 'M').trim().charAt(0) || 'M'}</span>
+        )}
+      </div>
+    );
+  }
+
   function renderProfileCard({
     idKey,
     theme = 'blue',
@@ -1186,6 +1295,10 @@ export default function App() {
     const isDeletingThisCard = String(inlineDeleteId) === String(idKey);
     const isAddingFundThisCard =
       Boolean(inlineFundTarget) && String(inlineFundTarget.id) === String(idKey);
+
+    const activeDisplayPhoto = isEditingThisCard
+      ? inlineEditState.photo
+      : photo;
 
     const cardBg = isGold
       ? 'linear-gradient(155deg, #5c3d00, #9a6b0c, #c89116)'
@@ -1312,7 +1425,7 @@ export default function App() {
           style={{
             width: '126px',
             height: '126px',
-            margin: '0 auto 16px',
+            margin: '0 auto 12px',
             borderRadius: '50%',
             overflow: 'hidden',
             border: `3px solid ${headingGold}`,
@@ -1323,9 +1436,9 @@ export default function App() {
             boxShadow: '0 4px 14px rgba(0, 0, 0, 0.28)'
           }}
         >
-          {photo ? (
+          {activeDisplayPhoto ? (
             <img
-              src={photo}
+              src={activeDisplayPhoto}
               alt={name}
               style={{ width: '100%', height: '100%', objectFit: 'cover' }}
             />
@@ -1333,6 +1446,104 @@ export default function App() {
             <span style={{ fontSize: '12px', color: subTextColor }}>تصویر نہیں</span>
           )}
         </div>
+
+        {isEditingThisCard && (
+          <div
+            style={{
+              marginBottom: '12px',
+              padding: '10px',
+              borderRadius: '10px',
+              background: 'rgba(15, 23, 42, 0.85)',
+              border: '1px solid #ffd700',
+              textAlign: 'center'
+            }}
+          >
+            <label
+              style={{
+                display: 'block',
+                fontSize: '12px',
+                fontWeight: 'bold',
+                color: '#ffd700',
+                marginBottom: '6px'
+              }}
+            >
+              تصویر تبدیل / ایڈٹ کریں:
+            </label>
+            <input
+              ref={editFileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={onSelectEditFile}
+              style={{
+                width: '100%',
+                fontSize: '11px',
+                color: '#ffffff',
+                marginBottom: editImgSrc ? '8px' : '0'
+              }}
+            />
+
+            {editImgSrc && (
+              <div style={{ marginTop: '6px' }}>
+                <ReactCrop
+                  crop={editCrop}
+                  onChange={(_, percentCrop) => setEditCrop(percentCrop)}
+                  onComplete={(c) => setEditCompletedCrop(c)}
+                  aspect={1}
+                >
+                  <img
+                    ref={editImgRef}
+                    src={editImgSrc}
+                    alt="Edit crop preview"
+                    onLoad={onEditImageLoad}
+                    style={{ maxHeight: '190px', maxWidth: '100%' }}
+                  />
+                </ReactCrop>
+                <div
+                  style={{
+                    marginTop: '8px',
+                    display: 'flex',
+                    gap: '6px',
+                    justifyContent: 'center',
+                    flexWrap: 'wrap'
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={handleApplyEditCrop}
+                    style={{
+                      padding: '4px 10px',
+                      borderRadius: '6px',
+                      border: 'none',
+                      background: '#ffd700',
+                      color: '#0d1b38',
+                      fontWeight: 'bold',
+                      cursor: 'pointer',
+                      fontSize: '11px'
+                    }}
+                  >
+                    کراپ سیٹ کریں
+                  </button>
+                  <button
+                    type="button"
+                    onClick={resetInlineEditPhotoState}
+                    style={{
+                      padding: '4px 10px',
+                      borderRadius: '6px',
+                      border: '1px solid #cbd5e1',
+                      background: '#ffffff',
+                      color: '#0d1b38',
+                      fontWeight: 'bold',
+                      cursor: 'pointer',
+                      fontSize: '11px'
+                    }}
+                  >
+                    فوٹو کینسل
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         <div
           style={{
@@ -1381,7 +1592,7 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => setInlineEditState(null)}
+              onClick={clearInlineEdit}
               style={{
                 padding: '6px 12px',
                 borderRadius: '6px',
@@ -1462,8 +1673,29 @@ export default function App() {
               gap: '8px'
             }}
           >
-            <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#ffd700' }}>
-              {name} کا فنڈ شامل کریں (Rs.)
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '10px'
+              }}
+            >
+              {renderPersonAvatar({
+                photo: inlineFundTarget.photo,
+                name: inlineFundTarget.name,
+                size: 42,
+                borderColor: '#ffd700'
+              })}
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '13px', fontWeight: 'bold', color: '#ffd700' }}>
+                  {inlineFundTarget.name}
+                </div>
+                {inlineFundTarget.code && (
+                  <div style={{ fontSize: '11px', color: '#e2e8f0' }}>
+                    کوڈ: {inlineFundTarget.code} — فنڈ شامل کریں (Rs.)
+                  </div>
+                )}
+              </div>
             </div>
             <input
               type="number"
@@ -1643,7 +1875,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    setInlineEditState(null);
+                    clearInlineEdit();
                     setInlineFundTarget(null);
                     setInlineDeleteId(idKey);
                   }}
@@ -1664,7 +1896,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() =>
-                  openInlineFundBox({ idKey, name, codeText, roleType })
+                  openInlineFundBox({ idKey, name, codeText, roleType, photo })
                 }
                 style={{
                   padding: '5px 10px',
@@ -1745,7 +1977,7 @@ export default function App() {
         minHeight: '100vh',
         background: '#f1f5f9',
         fontFamily: URDU_FONT_FAMILY,
-        paddingBottom: '40px'
+        paddingBottom: '34px'
       }}
     >
       <style>{`
@@ -2060,7 +2292,14 @@ export default function App() {
                     style={{ maxHeight: '300px' }}
                   />
                 </ReactCrop>
-                <div style={{ marginTop: '10px', display: 'flex', gap: '8px', justifyContent: 'center' }}>
+                <div
+                  style={{
+                    marginTop: '10px',
+                    display: 'flex',
+                    gap: '8px',
+                    justifyContent: 'center'
+                  }}
+                >
                   <button
                     type="button"
                     onClick={handleCrop}
@@ -2428,86 +2667,104 @@ export default function App() {
                 </p>
               ) : (
                 <div style={{ display: 'grid', gap: '12px' }}>
-                  {sortedFunds.map((f, idx) => (
-                    <div
-                      key={f.id || idx}
-                      style={{
-                        display: 'flex',
-                        flexWrap: 'wrap',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        gap: '12px',
-                        padding: '12px 16px',
-                        borderRadius: '10px',
-                        background: idx === 0 ? '#f0fdf4' : '#f8fafc',
-                        border: idx === 0 ? '2px solid #22c55e' : '1px solid #e2e8f0'
-                      }}
-                    >
-                      <div>
-                        <div style={{ fontSize: '15px', fontWeight: 'bold', color: '#0d1b38' }}>
-                          {f.personName}{' '}
-                          {f.personCode && (
-                            <span style={{ color: '#475569', fontSize: '13px' }}>
-                              ({f.personCode})
-                            </span>
-                          )}
-                          {idx === 0 && (
-                            <span
-                              style={{
-                                marginRight: '8px',
-                                padding: '2px 8px',
-                                borderRadius: '6px',
-                                background: '#16a34a',
-                                color: '#ffffff',
-                                fontSize: '11px'
-                              }}
-                            >
-                              تازہ ترین
-                            </span>
-                          )}
-                        </div>
-                        <div style={{ fontSize: '12px', color: '#475569', marginTop: '4px' }}>
-                          تاریخ و وقت: <strong>{f.createdAt}</strong>
-                          {f.remark ? ` | تفصیل: ${f.remark}` : ''}
-                          {hasAnyRoleAccess && f.recordedBy ? ` | درج از: ${f.recordedBy}` : ''}
-                        </div>
-                      </div>
+                  {sortedFunds.map((f, idx) => {
+                    const matchedPerson =
+                      f.personRole === 'leader'
+                        ? leaders.find((l) => String(l.id) === String(f.personId))
+                        : members.find((m) => String(m.id) === String(f.personId));
+                    const avatarPhoto = f.personPhoto || matchedPerson?.photo || null;
 
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                        <span
-                          style={{
-                            padding: '6px 14px',
-                            borderRadius: '8px',
-                            background: '#0d1b38',
-                            color: '#ffd700',
-                            fontWeight: 'bold',
-                            fontSize: '15px'
-                          }}
-                        >
-                          Rs. {Number(f.amount || 0).toLocaleString()}
-                        </span>
+                    return (
+                      <div
+                        key={f.id || idx}
+                        style={{
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: '12px',
+                          padding: '12px 16px',
+                          borderRadius: '10px',
+                          background: idx === 0 ? '#f0fdf4' : '#f8fafc',
+                          border: idx === 0 ? '2px solid #22c55e' : '1px solid #e2e8f0'
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                          {renderPersonAvatar({
+                            photo: avatarPhoto,
+                            name: f.personName,
+                            size: 46,
+                            borderColor: idx === 0 ? '#16a34a' : '#0d1b38'
+                          })}
+                          <div>
+                            <div style={{ fontSize: '15px', fontWeight: 'bold', color: '#0d1b38' }}>
+                              {f.personName}{' '}
+                              {f.personCode && (
+                                <span style={{ color: '#475569', fontSize: '13px' }}>
+                                  ({f.personCode})
+                                </span>
+                              )}
+                              {idx === 0 && (
+                                <span
+                                  style={{
+                                    marginRight: '8px',
+                                    padding: '2px 8px',
+                                    borderRadius: '6px',
+                                    background: '#16a34a',
+                                    color: '#ffffff',
+                                    fontSize: '11px'
+                                  }}
+                                >
+                                  تازہ ترین
+                                </span>
+                              )}
+                            </div>
+                            <div style={{ fontSize: '12px', color: '#475569', marginTop: '4px' }}>
+                              تاریخ و وقت: <strong>{f.createdAt}</strong>
+                              {f.remark ? ` | تفصیل: ${f.remark}` : ''}
+                              {hasAnyRoleAccess && f.recordedBy
+                                ? ` | درج از: ${f.recordedBy}`
+                                : ''}
+                            </div>
+                          </div>
+                        </div>
 
-                        {isSuperAdmin && (
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteFundEntry(f.id)}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                          <span
                             style={{
-                              padding: '6px 10px',
-                              borderRadius: '6px',
-                              border: 'none',
-                              background: '#ef4444',
-                              color: '#ffffff',
+                              padding: '6px 14px',
+                              borderRadius: '8px',
+                              background: '#0d1b38',
+                              color: '#ffd700',
                               fontWeight: 'bold',
-                              cursor: 'pointer',
-                              fontSize: '12px'
+                              fontSize: '15px'
                             }}
                           >
-                            ختم
-                          </button>
-                        )}
+                            Rs. {Number(f.amount || 0).toLocaleString()}
+                          </span>
+
+                          {isSuperAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteFundEntry(f.id)}
+                              style={{
+                                padding: '6px 10px',
+                                borderRadius: '6px',
+                                border: 'none',
+                                background: '#ef4444',
+                                color: '#ffffff',
+                                fontWeight: 'bold',
+                                cursor: 'pointer',
+                                fontSize: '12px'
+                              }}
+                            >
+                              ختم
+                            </button>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -2926,6 +3183,35 @@ export default function App() {
           </div>
         )}
       </main>
+
+      <footer
+        style={{
+          position: 'fixed',
+          bottom: 0,
+          left: 0,
+          right: 0,
+          height: '26px',
+          background: '#050505',
+          color: '#ffffff',
+          overflow: 'hidden',
+          whiteSpace: 'nowrap',
+          display: 'flex',
+          alignItems: 'center',
+          fontFamily: URDU_FONT_FAMILY,
+          zIndex: 999
+        }}
+      >
+        <div
+          style={{
+            display: 'inline-block',
+            fontSize: '12px',
+            color: '#ffffff',
+            animation: 'mnTickerScroll 16s linear infinite'
+          }}
+        >
+          {FOOTER_TICKER_TEXT}
+        </div>
+      </footer>
     </div>
   );
 }
