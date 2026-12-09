@@ -325,38 +325,42 @@ export default function App() {
       if (activeSectionRef.current !== 'member_view') {
         setActiveSection('member_view');
         exitConfirmArmedRef.current = false;
-        notify('آپ ہوم پیج پر آ گئے ہیں۔');
+        if (exitConfirmTimerRef.current) {
+          clearTimeout(exitConfirmTimerRef.current);
+          exitConfirmTimerRef.current = null;
+        }
+        notify('آپ ہوم اسکرین پر آ گئے ہیں۔');
         return;
       }
 
       if (!exitConfirmArmedRef.current) {
         exitConfirmArmedRef.current = true;
-        notify('ایپ بند کرنے کے لیے ایک بار پھر بیک بٹن دبائیں۔');
+        notify('ایپ بند کرنے کے لیے 3 سیکنڈ کے اندر دوبارہ بیک بٹن دبائیں۔');
         if (exitConfirmTimerRef.current) {
           clearTimeout(exitConfirmTimerRef.current);
         }
         exitConfirmTimerRef.current = setTimeout(() => {
           exitConfirmArmedRef.current = false;
+          exitConfirmTimerRef.current = null;
         }, 3000);
       } else {
         exitConfirmArmedRef.current = false;
         if (exitConfirmTimerRef.current) {
           clearTimeout(exitConfirmTimerRef.current);
+          exitConfirmTimerRef.current = null;
         }
         try {
           window.close();
         } catch {
           // ignore
         }
+        notify('ایپ / ونڈو بند کرنے کی کمانڈ بھیج دی گئی ہے۔');
       }
     };
 
     window.addEventListener('popstate', handlePopState);
     return () => {
       window.removeEventListener('popstate', handlePopState);
-      if (exitConfirmTimerRef.current) {
-        clearTimeout(exitConfirmTimerRef.current);
-      }
     };
   }, [isNavMenuOpen, isProfileMenuOpen]);
 
