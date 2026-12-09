@@ -23,6 +23,9 @@ const isFirebaseConfigured = Boolean(app && db);
 const URDU_FONT_FAMILY =
   "'Noto Nastaliq Urdu', 'Gulzar', 'Jameel Noori Nastaleeq', Tahoma, sans-serif";
 
+const TITLE_FONT_FAMILY =
+  "'Cinzel', 'Playfair Display', Georgia, 'Times New Roman', serif";
+
 const BLOOD_GROUP_OPTIONS = ['---', 'A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'];
 
 const THREE_DAYS_MS = 72 * 60 * 60 * 1000;
@@ -93,6 +96,19 @@ const LOCAL_FUNDS_KEY = 'mc_bhikhi_cloud_fallback_funds_v1';
 const LOCAL_CONSUMED_FUNDS_KEY = 'mc_bhikhi_cloud_fallback_consumed_funds_v1';
 const LOCAL_NOTIFICATIONS_KEY = 'mc_bhikhi_cloud_fallback_notifications_v1';
 const LOCAL_COUNTERS_KEY = 'mc_bhikhi_cloud_fallback_counters_v1';
+
+function readCachedNotificationsImmediately() {
+  try {
+    const raw = localStorage.getItem(LOCAL_NOTIFICATIONS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const now = Date.now();
+    return parsed.filter((n) => Number(n?.expiresAtMs || 0) > now);
+  } catch {
+    return [];
+  }
+}
 
 function formatMemberCode(num) {
   return `${Number(num)}`;
@@ -176,11 +192,14 @@ export default function App() {
   const [authLoading, setAuthLoading] = useState(true);
   const [activeSection, setActiveSection] = useState('member_view');
   const [isNavMenuOpen, setIsNavMenuOpen] = useState(false);
+  const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
 
   const [headlineIndex, setHeadlineIndex] = useState(0);
   const [isHeadlinePaused, setIsHeadlinePaused] = useState(false);
 
-  const [notificationsList, setNotificationsList] = useState([]);
+  const [notificationsList, setNotificationsList] = useState(() =>
+    readCachedNotificationsImmediately()
+  );
   const [notificationIndex, setNotificationIndex] = useState(0);
   const [isNotifPaused, setIsNotifPaused] = useState(false);
   const [nowTimestamp, setNowTimestamp] = useState(() => Date.now());
@@ -204,6 +223,10 @@ export default function App() {
   const [selectedBloodGroupFilter, setSelectedBloodGroupFilter] = useState('ALL');
   const [statusMessage, setStatusMessage] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+
+  const exitConfirmTimerRef = useRef(null);
+  const exitConfirmArmedRef = useRef(false);
+  const activeSectionRef = useRef('member_view');
 
   const [inlineEditState, setInlineEditState] = useState(null);
   const [editImgSrc, setEditImgSrc] = useState('');
@@ -261,6 +284,81 @@ export default function App() {
       setStatusMessage((prev) => (prev === msg ? '' : prev));
     }, 5000);
   }
+
+  function selectSection(sectionKey) {
+    setActiveSection(sectionKey);
+    setIsNavMenuOpen(false);
+    setIsProfileMenuOpen(false);
+    exitConfirmArmedRef.current = false;
+  }
+
+  useEffect(() => {
+    activeSectionRef.current = activeSection;
+  }, [activeSection]);
+
+  useEffect(() => {
+    try {
+      if (window.history && window.history.state?.mcGuard !== true) {
+        window.history.pushState({ mcGuard: true }, '');
+      }
+    } catch {
+      // ignore
+    }
+
+    const handlePopState = () => {
+      try {
+        window.history.pushState({ mcGuard: true }, '');
+      } catch {
+        // ignore
+      }
+
+      if (isNavMenuOpen) {
+        setIsNavMenuOpen(false);
+        return;
+      }
+
+      if (isProfileMenuOpen) {
+        setIsProfileMenuOpen(false);
+        return;
+      }
+
+      if (activeSectionRef.current !== 'member_view') {
+        setActiveSection('member_view');
+        exitConfirmArmedRef.current = false;
+        notify('آپ ہوم پیج پر آ گئے ہیں۔');
+        return;
+      }
+
+      if (!exitConfirmArmedRef.current) {
+        exitConfirmArmedRef.current = true;
+        notify('ایپ بند کرنے کے لیے ایک بار پھر بیک بٹن دبائیں۔');
+        if (exitConfirmTimerRef.current) {
+          clearTimeout(exitConfirmTimerRef.current);
+        }
+        exitConfirmTimerRef.current = setTimeout(() => {
+          exitConfirmArmedRef.current = false;
+        }, 3000);
+      } else {
+        exitConfirmArmedRef.current = false;
+        if (exitConfirmTimerRef.current) {
+          clearTimeout(exitConfirmTimerRef.current);
+        }
+        try {
+          window.close();
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      if (exitConfirmTimerRef.current) {
+        clearTimeout(exitConfirmTimerRef.current);
+      }
+    };
+  }, [isNavMenuOpen, isProfileMenuOpen]);
 
   const userEmail = String(user?.email || '').trim().toLowerCase();
   const isGoogleSuperAdmin = userEmail !== '' && SUPER_ADMIN_EMAILS.includes(userEmail);
@@ -514,11 +612,14 @@ export default function App() {
   }, [consumedFundsList]);
 
   useEffect(() => {
-    if (isFirebaseConfigured) return;
-    localStorage.setItem(
-      LOCAL_NOTIFICATIONS_KEY,
-      JSON.stringify(notificationsList)
-    );
+    try {
+      localStorage.setItem(
+        LOCAL_NOTIFICATIONS_KEY,
+        JSON.stringify(notificationsList)
+      );
+    } catch {
+      // ignore
+    }
   }, [notificationsList]);
 
   useEffect(() => {
@@ -648,6 +749,7 @@ export default function App() {
   async function handleLogout() {
     setActiveSection('member_view');
     setIsNavMenuOpen(false);
+    setIsProfileMenuOpen(false);
     setShowAddMemberForm(false);
     setShowAddNotificationForm(false);
     clearInlineEdit();
@@ -1406,50 +1508,140 @@ export default function App() {
     setCroppedImage(m.photo || null);
   }
 
-  const downloadCard = () => {
+  const downloadCard = async () => {
     if (!hasAnyRoleAccess) return;
-    const cardNode = document.getElementById('mughal-card');
-    if (!cardNode) return;
 
-    const width = 350;
-    const height = 490;
+    const width = 360;
+    const height = 520;
     const scale = 2;
+    const canvas = document.createElement('canvas');
+    canvas.width = width * scale;
+    canvas.height = height * scale;
 
-    const clone = cardNode.cloneNode(true);
-    const wrapper = document.createElement('div');
-    wrapper.appendChild(clone);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
 
-    const svgString = `
-      <svg xmlns="http://www.w3.org/2000/svg" width="${width * scale}" height="${height * scale}">
-        <foreignObject width="100%" height="100%">
-          <div xmlns="http://www.w3.org/1999/xhtml" style="transform: scale(${scale}); transform-origin: 0 0;">
-            ${wrapper.innerHTML}
-          </div>
-        </foreignObject>
-      </svg>
-    `;
+    ctx.scale(scale, scale);
 
-    const svgBlob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
-    const blobURL = URL.createObjectURL(svgBlob);
+    const isGold = previewCard.cardTheme === 'gold';
+    const bgGrad = ctx.createLinearGradient(0, 0, width, height);
+    if (isGold) {
+      bgGrad.addColorStop(0, '#5c3d00');
+      bgGrad.addColorStop(0.5, '#9a6b0c');
+      bgGrad.addColorStop(1, '#c89116');
+    } else {
+      bgGrad.addColorStop(0, '#0d1b38');
+      bgGrad.addColorStop(0.55, '#162b52');
+      bgGrad.addColorStop(1, '#1f3c6e');
+    }
 
-    const image = new window.Image();
-    image.onload = () => {
-      const canvas = document.createElement('canvas');
-      canvas.width = width * scale;
-      canvas.height = height * scale;
-      const context = canvas.getContext('2d');
-      context.drawImage(image, 0, 0);
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, width, height);
 
-      const png = canvas.toDataURL('image/png');
-      const link = document.createElement('a');
-      link.href = png;
-      link.download = `${previewCard.code}_Mughal_Community.png`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(blobURL);
-    };
-    image.src = blobURL;
+    ctx.strokeStyle = isGold ? '#ffe58f' : '#e5c158';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(8, 8, width - 16, height - 16);
+
+    ctx.direction = 'rtl';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = isGold ? '#fff3b0' : '#ffd700';
+    ctx.font = `bold 20px ${URDU_FONT_FAMILY}`;
+    ctx.fillText('مغل کمیونٹی - بھکھی', width / 2, 44);
+
+    ctx.fillStyle = isGold ? '#fff8dc' : '#dbeafe';
+    ctx.font = `14px ${URDU_FONT_FAMILY}`;
+    ctx.fillText(`تفصیل: ${previewCard.code || ''}`, width / 2, 70);
+
+    const avatarRadius = 56;
+    const avatarCenterY = 142;
+
+    if (croppedImage) {
+      try {
+        const img = new window.Image();
+        img.crossOrigin = 'anonymous';
+        await new Promise((resolve, reject) => {
+          img.onload = resolve;
+          img.onerror = reject;
+          img.src = croppedImage;
+        });
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(width / 2, avatarCenterY, avatarRadius, 0, Math.PI * 2);
+        ctx.closePath();
+        ctx.clip();
+        ctx.drawImage(
+          img,
+          width / 2 - avatarRadius,
+          avatarCenterY - avatarRadius,
+          avatarRadius * 2,
+          avatarRadius * 2
+        );
+        ctx.restore();
+      } catch {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(width / 2, avatarCenterY, avatarRadius, 0, Math.PI * 2);
+        ctx.fillStyle = '#091326';
+        ctx.fill();
+        ctx.restore();
+      }
+    } else {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(width / 2, avatarCenterY, avatarRadius, 0, Math.PI * 2);
+      ctx.fillStyle = '#091326';
+      ctx.fill();
+      ctx.fillStyle = '#dbeafe';
+      ctx.font = `13px ${URDU_FONT_FAMILY}`;
+      ctx.fillText('تصویر نہیں', width / 2, avatarCenterY + 5);
+      ctx.restore();
+    }
+
+    ctx.beginPath();
+    ctx.arc(width / 2, avatarCenterY, avatarRadius, 0, Math.PI * 2);
+    ctx.strokeStyle = isGold ? '#fff3b0' : '#ffd700';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    const rows = [
+      ['نام', previewCard.name],
+      ['ولدیت', previewCard.fatherName],
+      ['شعبہ', previewCard.profession],
+      ['تعلیم', previewCard.education],
+      ['عمر', previewCard.age],
+      ['فون', previewCard.phone],
+      ['بلڈ گروپ', previewCard.bloodGroup],
+      ['خاندان', previewCard.familyNumber],
+      ['ایڈ از', previewCard.addedBy || 'سپر ایڈمن']
+    ].filter(([, val]) => String(val || '').trim() !== '');
+
+    let currentY = 228;
+    ctx.textAlign = 'right';
+
+    for (const [label, val] of rows) {
+      if (currentY > height - 24) break;
+      ctx.fillStyle = isGold ? '#fff3b0' : '#ffd700';
+      ctx.font = `bold 14px ${URDU_FONT_FAMILY}`;
+      const labelStr = `${label}: `;
+      ctx.fillText(labelStr, width - 26, currentY);
+
+      const labelWidth = ctx.measureText(labelStr).width;
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `14px ${URDU_FONT_FAMILY}`;
+      ctx.fillText(String(val), width - 26 - labelWidth, currentY);
+
+      currentY += 28;
+    }
+
+    const png = canvas.toDataURL('image/png');
+    const link = document.createElement('a');
+    link.href = png;
+    link.download = `${previewCard.code || 'Member'}_Mughal_Community.png`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    notify('کارڈ کی امیج ڈاؤن لوڈ ہو گئی ہے۔');
   };
 
   function renderPersonAvatar({ photo, name, size = 44, borderColor = '#ffd700' }) {
@@ -2218,16 +2410,23 @@ export default function App() {
   const currentActiveNotification =
     activeNotifications[notificationIndex] || activeNotifications[0] || null;
 
-  const menuItemStyle = (isActive, customBg = null, customColor = null) => ({
-    padding: '8px 14px',
-    borderRadius: '8px',
-    border: '1px solid #ffd700',
-    cursor: 'pointer',
-    background: customBg || (isActive ? '#ffd700' : '#0d1b38'),
-    color: customColor || (isActive ? '#0d1b38' : '#ffffff'),
-    fontWeight: 'bold',
+  const singleLineMenuRowStyle = (isActive, accentColor = '#ffd700') => ({
+    width: '100%',
+    padding: '7px 12px',
+    border: 'none',
+    borderRight: isActive ? `4px solid ${accentColor}` : '4px solid transparent',
+    background: isActive ? 'rgba(255, 215, 0, 0.16)' : 'transparent',
+    color: isActive ? '#ffd700' : '#f8fafc',
+    fontWeight: isActive ? 'bold' : 600,
     fontSize: '13px',
-    fontFamily: URDU_FONT_FAMILY
+    fontFamily: URDU_FONT_FAMILY,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '8px',
+    cursor: 'pointer',
+    textAlign: 'right',
+    boxSizing: 'border-box'
   });
 
   if (authLoading) {
@@ -2259,6 +2458,14 @@ export default function App() {
         @keyframes mcTickerScroll {
           0% { transform: translateX(-100%); }
           100% { transform: translateX(100%); }
+        }
+        @keyframes mcMughalColorFlow {
+          0% {
+            background-position: 0% 50%;
+          }
+          100% {
+            background-position: 300% 50%;
+          }
         }
       `}</style>
 
@@ -2356,7 +2563,7 @@ export default function App() {
                 fontSize: '13px',
                 fontWeight: 'bold',
                 color: '#ffffff',
-                animation: 'mcTickerScroll 20s linear infinite',
+                animation: 'mcTickerScroll 40s linear infinite',
                 animationPlayState: isNotifPaused ? 'paused' : 'running'
               }}
             >
@@ -2395,104 +2602,193 @@ export default function App() {
         style={{
           background: '#0d1b38',
           color: '#ffffff',
-          padding: '12px 16px',
+          padding: '6px 10px',
           display: 'flex',
-          flexWrap: 'wrap',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: '10px',
-          borderBottom: '3px solid #ffd700',
-          position: 'relative'
+          gap: '6px',
+          borderTop: '2px solid #ffd700',
+          borderBottom: '2px solid #ffd700',
+          position: 'relative',
+          minHeight: '46px'
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <button
-            type="button"
-            onClick={() => setIsNavMenuOpen((prev) => !prev)}
-            aria-label="مینیو کھولیں"
+        <button
+          type="button"
+          onClick={() => {
+            setIsNavMenuOpen((prev) => !prev);
+            setIsProfileMenuOpen(false);
+          }}
+          aria-label="مینیو"
+          style={{
+            width: '32px',
+            height: '32px',
+            borderRadius: '7px',
+            border: '1px solid #ffd700',
+            background: isNavMenuOpen ? '#ffd700' : 'transparent',
+            color: isNavMenuOpen ? '#0d1b38' : '#ffd700',
+            fontWeight: 'bold',
+            fontSize: '15px',
+            cursor: 'pointer',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            flexShrink: 0
+          }}
+        >
+          ☰
+        </button>
+
+        <div
+          style={{
+            flex: 1,
+            minWidth: 0,
+            textAlign: 'center',
+            padding: '0 4px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center'
+          }}
+        >
+          <span
+            dir="rtl"
             style={{
-              padding: '7px 12px',
-              borderRadius: '8px',
-              border: '1px solid #ffd700',
-              background: isNavMenuOpen ? '#ffd700' : '#1e293b',
-              color: isNavMenuOpen ? '#0d1b38' : '#ffd700',
-              fontWeight: 'bold',
-              fontSize: '13px',
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              fontFamily: URDU_FONT_FAMILY
+              fontFamily: URDU_FONT_FAMILY,
+              fontSize: 'clamp(11px, 3.6vw, 20px)',
+              fontWeight: 900,
+              lineHeight: 1.85,
+              whiteSpace: 'nowrap',
+              backgroundImage:
+                'linear-gradient(90deg, #fde047, #fb7185, #38bdf8, #34d399, #c084fc, #fb923c, #fde047)',
+              backgroundSize: '300% 100%',
+              WebkitBackgroundClip: 'text',
+              backgroundClip: 'text',
+              color: 'transparent',
+              WebkitTextFillColor: 'transparent',
+              animation: 'mcMughalColorFlow 4.5s linear infinite'
             }}
           >
-            <span>☰</span>
-            <span>مینیو</span>
-          </button>
-
-          <div>
-            <h1 style={{ margin: 0, fontSize: '18px', color: '#ffd700' }}>
-              مغل کمیونٹی - بھکھی
-            </h1>
-            <small style={{ color: '#cbd5e1' }}>
-              {hasAnyRoleAccess
-                ? `لاگ ان: ${currentAdderName} (${roleMode})`
-                : 'پبلک ڈائریکٹری'}
-            </small>
-          </div>
+            Mughal-Community-Bhikhi
+          </span>
         </div>
 
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-          <button
-            type="button"
-            onClick={() => {
-              setActiveSection('member_view');
-              setIsNavMenuOpen(false);
-            }}
-            style={{
-              padding: '6px 12px',
-              borderRadius: '8px',
-              border: 'none',
-              cursor: 'pointer',
-              background: activeSection === 'member_view' ? '#ffd700' : '#1e293b',
-              color: activeSection === 'member_view' ? '#0d1b38' : '#ffffff',
-              fontWeight: 'bold',
-              fontSize: '13px',
-              fontFamily: URDU_FONT_FAMILY
-            }}
-          >
-            ممبران ({members.length})
-          </button>
-
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px',
+            flexShrink: 0
+          }}
+        >
           {user ? (
-            <button
-              type="button"
-              onClick={handleLogout}
-              style={{
-                padding: '6px 12px',
-                borderRadius: '8px',
-                border: '1px solid #94a3b8',
-                background: 'transparent',
-                color: '#ffffff',
-                cursor: 'pointer',
-                fontSize: '13px',
-                fontFamily: URDU_FONT_FAMILY
-              }}
-            >
-              لاگ آؤٹ
-            </button>
+            <div style={{ position: 'relative' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsProfileMenuOpen((prev) => !prev);
+                  setIsNavMenuOpen(false);
+                }}
+                aria-label="پروفائل مینیو"
+                style={{
+                  width: '32px',
+                  height: '32px',
+                  borderRadius: '50%',
+                  padding: 0,
+                  border: '2px solid #ffd700',
+                  background: '#1e293b',
+                  color: '#ffd700',
+                  overflow: 'hidden',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  fontWeight: 'bold',
+                  fontSize: '13px'
+                }}
+              >
+                {user.photoURL ? (
+                  <img
+                    src={user.photoURL}
+                    alt={user.displayName || 'پروفائل'}
+                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  />
+                ) : (
+                  <span>
+                    {String(user.displayName || user.email || 'U')
+                      .trim()
+                      .charAt(0)
+                      .toUpperCase()}
+                  </span>
+                )}
+              </button>
+
+              {isProfileMenuOpen && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: '40px',
+                    left: 0,
+                    minWidth: '185px',
+                    background: '#0d1b38',
+                    color: '#ffffff',
+                    border: '1px solid #ffd700',
+                    borderRadius: '10px',
+                    padding: '8px 10px',
+                    boxShadow: '0 8px 20px rgba(0, 0, 0, 0.35)',
+                    zIndex: 1200,
+                    textAlign: 'right'
+                  }}
+                >
+                  <div
+                    style={{
+                      fontSize: '12px',
+                      fontWeight: 'bold',
+                      color: '#ffd700',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis'
+                    }}
+                  >
+                    {user.displayName || user.email}
+                  </div>
+                  <div style={{ fontSize: '11px', color: '#cbd5e1', marginBottom: '6px' }}>
+                    {isSuperAdmin ? 'سپر ایڈمن' : isLeader ? 'لیڈر' : 'ممبر / صارف'}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    style={{
+                      width: '100%',
+                      padding: '5px 10px',
+                      borderRadius: '6px',
+                      border: 'none',
+                      background: '#dc2626',
+                      color: '#ffffff',
+                      fontWeight: 'bold',
+                      fontSize: '12px',
+                      cursor: 'pointer',
+                      fontFamily: URDU_FONT_FAMILY
+                    }}
+                  >
+                    لاگ آؤٹ
+                  </button>
+                </div>
+              )}
+            </div>
           ) : (
             <button
               type="button"
               onClick={handleGoogleLogin}
               style={{
-                padding: '6px 12px',
-                borderRadius: '8px',
-                border: 'none',
-                background: '#2563eb',
-                color: '#ffffff',
+                padding: '4px 10px',
+                borderRadius: '999px',
+                border: '1px solid #cbd5e1',
+                background: '#ffffff',
+                color: '#0d1b38',
                 cursor: 'pointer',
                 fontWeight: 'bold',
-                fontSize: '13px',
+                fontSize: '12px',
+                whiteSpace: 'nowrap',
                 fontFamily: URDU_FONT_FAMILY
               }}
             >
@@ -2507,147 +2803,138 @@ export default function App() {
           style={{
             background: '#162b52',
             borderBottom: '2px solid #ffd700',
-            padding: '14px 18px',
-            display: 'grid',
-            gap: '12px',
+            display: 'flex',
+            flexDirection: 'column',
             boxShadow: '0 8px 20px rgba(13, 27, 56, 0.25)'
           }}
         >
-          <div
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              gap: '10px',
-              alignItems: 'center'
-            }}
+          <button
+            type="button"
+            onClick={() => selectSection('member_view')}
+            style={singleLineMenuRowStyle(activeSection === 'member_view')}
           >
-            <button
-              type="button"
-              onClick={() => {
-                setActiveSection('member_view');
-                setIsNavMenuOpen(false);
-              }}
-              style={menuItemStyle(activeSection === 'member_view')}
-            >
-              ممبران ({members.length})
-            </button>
+            <span>ممبران ({members.length})</span>
+            {activeSection === 'member_view' && (
+              <span style={{ fontSize: '11px' }}>فعال</span>
+            )}
+          </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setActiveSection('funds_view');
-                setIsNavMenuOpen(false);
-              }}
-              style={menuItemStyle(activeSection === 'funds_view')}
-            >
-              فنڈز ڈیٹیل ({sortedFunds.length})
-            </button>
+          <div style={{ height: '1px', background: 'rgba(255, 215, 0, 0.18)' }} />
 
-            <button
-              type="button"
-              onClick={() => {
-                setActiveSection('blood_group_view');
-                setIsNavMenuOpen(false);
-              }}
-              style={menuItemStyle(activeSection === 'blood_group_view')}
-            >
-              بلڈ گروپ ڈیٹیلز
-            </button>
+          <button
+            type="button"
+            onClick={() => selectSection('blood_group_view')}
+            style={singleLineMenuRowStyle(activeSection === 'blood_group_view')}
+          >
+            <span>بلڈ گروپ ڈیٹیلز</span>
+            {activeSection === 'blood_group_view' && (
+              <span style={{ fontSize: '11px' }}>فعال</span>
+            )}
+          </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setActiveSection('leaders_public_view');
-                setIsNavMenuOpen(false);
-              }}
-              style={menuItemStyle(activeSection === 'leaders_public_view')}
-            >
-              لیڈرز ({leaders.length})
-            </button>
-          </div>
+          <div style={{ height: '1px', background: 'rgba(255, 215, 0, 0.18)' }} />
+
+          <button
+            type="button"
+            onClick={() => selectSection('funds_view')}
+            style={singleLineMenuRowStyle(activeSection === 'funds_view')}
+          >
+            <span>فنڈز ڈیٹیل ({sortedFunds.length})</span>
+            {activeSection === 'funds_view' && (
+              <span style={{ fontSize: '11px' }}>فعال</span>
+            )}
+          </button>
+
+          <div style={{ height: '1px', background: 'rgba(255, 215, 0, 0.18)' }} />
+
+          <button
+            type="button"
+            onClick={() => selectSection('leaders_public_view')}
+            style={singleLineMenuRowStyle(activeSection === 'leaders_public_view')}
+          >
+            <span>لیڈرز سیکشن ({leaders.length})</span>
+            {activeSection === 'leaders_public_view' && (
+              <span style={{ fontSize: '11px' }}>فعال</span>
+            )}
+          </button>
 
           {hasAnyRoleAccess && (
-            <div
-              style={{
-                borderTop: '1px dashed rgba(255, 215, 0, 0.45)',
-                paddingTop: '12px',
-                display: 'grid',
-                gap: '8px'
-              }}
-            >
-              <div
-                style={{
-                  fontSize: '12px',
-                  fontWeight: 'bold',
-                  color: '#ffd700'
-                }}
-              >
-                {isSuperAdmin ? 'سپر ایڈمن اتھارٹیز:' : 'لیڈر اتھارٹیز:'}
-              </div>
+            <>
+              <div style={{ height: '1px', background: 'rgba(255, 215, 0, 0.35)' }} />
 
-              <div
-                style={{
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  gap: '10px',
-                  alignItems: 'center'
-                }}
-              >
-                {(isLeader || isSuperAdmin) && (
+              {(isLeader || isSuperAdmin) && (
+                <>
                   <button
                     type="button"
-                    onClick={() => {
-                      setActiveSection('leader_view');
-                      setIsNavMenuOpen(false);
-                    }}
-                    style={menuItemStyle(activeSection === 'leader_view')}
+                    onClick={() => selectSection('leader_view')}
+                    style={singleLineMenuRowStyle(activeSection === 'leader_view')}
                   >
-                    لیڈر پینل
+                    <span>لیڈر پینل</span>
+                    {activeSection === 'leader_view' && (
+                      <span style={{ fontSize: '11px' }}>فعال</span>
+                    )}
                   </button>
-                )}
+                  <div
+                    style={{ height: '1px', background: 'rgba(255, 215, 0, 0.18)' }}
+                  />
+                </>
+              )}
 
-                {isSuperAdmin && (
+              {isSuperAdmin && (
+                <>
                   <button
                     type="button"
-                    onClick={() => {
-                      setActiveSection('admin_panel');
-                      setIsNavMenuOpen(false);
-                    }}
-                    style={menuItemStyle(activeSection === 'admin_panel')}
+                    onClick={() => selectSection('admin_panel')}
+                    style={singleLineMenuRowStyle(activeSection === 'admin_panel')}
                   >
-                    سپر ایڈمن ({removedHistory.length})
+                    <span>سپر ایڈمن پینل ({removedHistory.length})</span>
+                    {activeSection === 'admin_panel' && (
+                      <span style={{ fontSize: '11px' }}>فعال</span>
+                    )}
                   </button>
-                )}
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowAddNotificationForm((prev) => !prev);
-                    setIsNavMenuOpen(false);
-                  }}
-                  style={menuItemStyle(
-                    false,
-                    showAddNotificationForm ? '#ffd700' : '#050505',
-                    showAddNotificationForm ? '#0d1b38' : '#ffffff'
-                  )}
-                >
+                  <div
+                    style={{ height: '1px', background: 'rgba(255, 215, 0, 0.18)' }}
+                  />
+                </>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddMemberForm((prev) => !prev);
+                  setIsNavMenuOpen(false);
+                }}
+                style={singleLineMenuRowStyle(showAddMemberForm, '#22c55e')}
+              >
+                <span>
+                  {showAddMemberForm ? 'ایڈ ممبر فارم بند کریں' : 'ایڈ ممبر'}
+                </span>
+                {showAddMemberForm && (
+                  <span style={{ fontSize: '11px', color: '#4ade80' }}>کھلا</span>
+                )}
+              </button>
+
+              <div style={{ height: '1px', background: 'rgba(255, 215, 0, 0.18)' }} />
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddNotificationForm((prev) => !prev);
+                  setIsNavMenuOpen(false);
+                }}
+                style={singleLineMenuRowStyle(showAddNotificationForm, '#38bdf8')}
+              >
+                <span>
                   {showAddNotificationForm
-                    ? 'نوٹیفیکیشن فارم بند'
-                    : '+ ایڈ نوٹیفیکیشن'}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowAddMemberForm((prev) => !prev);
-                    setIsNavMenuOpen(false);
-                  }}
-                  style={menuItemStyle(false, '#16a34a', '#ffffff')}
-                >
-                  {showAddMemberForm ? 'فارم بند کریں' : '+ نیا ممبر ایڈ کریں'}
-                </button>
-              </div>
-            </div>
+                    ? 'ایڈ نوٹیفیکیشن فارم بند کریں'
+                    : 'ایڈ نوٹیفیکیشن'}
+                </span>
+                {showAddNotificationForm && (
+                  <span style={{ fontSize: '11px', color: '#7dd3fc' }}>کھلا</span>
+                )}
+              </button>
+            </>
           )}
         </div>
       )}
