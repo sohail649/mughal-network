@@ -111,7 +111,7 @@ function readCachedNotificationsImmediately() {
 }
 
 function formatMemberCode(num) {
-  return `${Number(num)}`;
+  return `000${Number(num)}`;
 }
 
 function extractMemberNum(m) {
@@ -125,12 +125,23 @@ function extractMemberNum(m) {
   return null;
 }
 
-function getNextAvailableMemberNumber(currentMembers, storedLastNum = 0) {
+function extractLeaderNum(l) {
+  const directNum = Number(l?.leaderNumber);
+  if (Number.isInteger(directNum) && directNum > 0) return directNum;
+  const match = String(l?.leaderCode || '').match(/(\d+)/);
+  if (match) {
+    const parsed = Number(match[1]);
+    if (Number.isInteger(parsed) && parsed > 0) return parsed;
+  }
+  return null;
+}
+
+function getNextAvailableNumber(items, storedLastNum = 0, extractor = extractMemberNum) {
   const usedNums = new Set();
   let highestNum = Number(storedLastNum || 0);
 
-  for (const m of currentMembers || []) {
-    const num = extractMemberNum(m);
+  for (const item of items || []) {
+    const num = extractor(item);
     if (num) {
       usedNums.add(num);
       if (num > highestNum) highestNum = num;
@@ -151,6 +162,14 @@ function getNextAvailableMemberNumber(currentMembers, storedLastNum = 0) {
     nextNum: nextVal,
     nextCounterMax: nextVal
   };
+}
+
+function getNextAvailableMemberNumber(currentMembers, storedLastNum = 0) {
+  return getNextAvailableNumber(currentMembers, storedLastNum, extractMemberNum);
+}
+
+function getNextAvailableLeaderNumber(currentLeaders, storedLastNum = 0) {
+  return getNextAvailableNumber(currentLeaders, storedLastNum, extractLeaderNum);
 }
 
 function formatWhatsAppLink(rawPhone) {
@@ -1039,30 +1058,41 @@ export default function App() {
 
     setIsSaving(true);
     try {
-      let nextLeaderNum = Number(counters.lastLeaderNum || 0) + 1;
       const leaderId = `leader_${Date.now()}`;
-      const cleanName = String(
-        targetUser.displayName || cleanEmail.split('@')[0] || `Leader ${nextLeaderNum}`
-      );
       const cleanPhoto =
         typeof targetUser.photoURL === 'string' && targetUser.photoURL.length > 0
           ? targetUser.photoURL
           : null;
       const createdLabel = String(new Date().toLocaleString('ur-PK'));
 
+      let nextLeaderNum = 1;
+      let nextLeaderCounterMax = 1;
+
       if (isFirebaseConfigured) {
+        const leadersSnap = await getDocs(collection(db, 'leaders'));
+        const latestLeaders = leadersSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
         await runTransaction(db, async (transaction) => {
           const metaRef = doc(db, 'meta', 'counters');
           const metaSnap = await transaction.get(metaRef);
-          const currentNum = metaSnap.exists()
+          const storedLastLeader = metaSnap.exists()
             ? Number(metaSnap.data()?.lastLeaderNum || 0)
             : 0;
-          nextLeaderNum = currentNum + 1;
+
+          const leaderSlot = getNextAvailableLeaderNumber(
+            latestLeaders,
+            storedLastLeader
+          );
+          nextLeaderNum = leaderSlot.nextNum;
+          nextLeaderCounterMax = leaderSlot.nextCounterMax;
+
+          const resolvedName =
+            targetUser.displayName || cleanEmail.split('@')[0] || `Leader ${nextLeaderNum}`;
 
           const newLeaderObj = {
             leaderNumber: nextLeaderNum,
             leaderCode: `L-${nextLeaderNum}`,
-            name: cleanName,
+            name: resolvedName,
             fatherName: 'درج نہیں',
             designation: 'درج نہیں',
             remarks: 'درج نہیں',
@@ -1077,15 +1107,29 @@ export default function App() {
             createdAt: createdLabel
           };
 
-          transaction.set(metaRef, { lastLeaderNum: nextLeaderNum }, { merge: true });
+          transaction.set(
+            metaRef,
+            { lastLeaderNum: nextLeaderCounterMax },
+            { merge: true }
+          );
           transaction.set(doc(db, 'leaders', leaderId), newLeaderObj);
         });
       } else {
+        const leaderSlot = getNextAvailableLeaderNumber(
+          leaders,
+          counters.lastLeaderNum
+        );
+        nextLeaderNum = leaderSlot.nextNum;
+        nextLeaderCounterMax = leaderSlot.nextCounterMax;
+
+        const resolvedName =
+          targetUser.displayName || cleanEmail.split('@')[0] || `Leader ${nextLeaderNum}`;
+
         const newLeaderObj = {
           id: leaderId,
           leaderNumber: nextLeaderNum,
           leaderCode: `L-${nextLeaderNum}`,
-          name: cleanName,
+          name: resolvedName,
           fatherName: 'درج نہیں',
           designation: 'درج نہیں',
           remarks: 'درج نہیں',
@@ -1099,8 +1143,12 @@ export default function App() {
           canCreateLeaders: false,
           createdAt: createdLabel
         };
-        setCounters((prev) => ({ ...prev, lastLeaderNum: nextLeaderNum }));
-        setLeaders((prev) => [...prev, newLeaderObj]);
+        setCounters((prev) => ({ ...prev, lastLeaderNum: nextLeaderCounterMax }));
+        setLeaders((prev) =>
+          [...prev, newLeaderObj].sort(
+            (a, b) => Number(extractLeaderNum(a) || 0) - Number(extractLeaderNum(b) || 0)
+          )
+        );
       }
 
       notify(`${cleanEmail} کو لیڈر (L-${nextLeaderNum}) بنا دیا گیا ہے۔`);
@@ -1495,6 +1543,7 @@ export default function App() {
 
   function selectMemberForCard(m) {
     if (!hasAnyRoleAccess) return;
+    const isLeaderItem = m._sourceType === 'leader';
     const num = extractMemberNum(m);
     setPreviewCard({
       name: m.name || '',
@@ -1504,10 +1553,14 @@ export default function App() {
       age: m.age || '',
       phone: m.phone || '',
       bloodGroup: m.bloodGroup || '---',
-      familyNumber: m.familyNumber || '',
+      familyNumber: isLeaderItem ? '' : m.familyNumber || '',
       addedBy: m.addedBy || 'سپر ایڈمن',
-      code: num ? formatMemberCode(num) : m.code || formatMemberCode(1),
-      cardTheme: 'blue'
+      code: isLeaderItem
+        ? m.code || m.leaderCode || 'L-1'
+        : num
+          ? formatMemberCode(num)
+          : m.code || formatMemberCode(1),
+      cardTheme: isLeaderItem ? 'gold' : 'blue'
     });
     setCroppedImage(m.photo || null);
   }
@@ -2362,14 +2415,38 @@ export default function App() {
     );
   }
 
-  const visibleMembers = members.filter((m) => {
+  const leaderAsMemberEntries = leaders.map((l) => {
+    const lNum = extractLeaderNum(l);
+    return {
+      ...l,
+      id: l.id,
+      _sourceType: 'leader',
+      _leaderObj: l,
+      _cardTheme: 'gold',
+      _roleType: 'leader',
+      code: l.leaderCode || (lNum ? `L-${lNum}` : 'L-1'),
+      addedBy: l.addedBy || 'سپر ایڈمن'
+    };
+  });
+
+  const combinedMembersWithLeaders = [...members, ...leaderAsMemberEntries];
+
+  const visibleMembers = combinedMembersWithLeaders.filter((m) => {
     const q = searchQuery.trim().toLowerCase();
+    const isLeaderItem = m._sourceType === 'leader';
     const num = extractMemberNum(m);
-    const displayCode = num ? formatMemberCode(num) : String(m.code || '');
+    const displayCode = isLeaderItem
+      ? String(m.code || '')
+      : num
+        ? formatMemberCode(num)
+        : String(m.code || '');
+
     const matchesSearch =
       !q ||
       String(m.name || '').toLowerCase().includes(q) ||
       String(m.fatherName || '').toLowerCase().includes(q) ||
+      String(m.designation || '').toLowerCase().includes(q) ||
+      String(m.remarks || '').toLowerCase().includes(q) ||
       String(m.profession || '').toLowerCase().includes(q) ||
       String(m.education || '').toLowerCase().includes(q) ||
       displayCode.toLowerCase().includes(q) ||
@@ -2378,12 +2455,13 @@ export default function App() {
       String(m.familyNumber || '').toLowerCase().includes(q);
 
     const matchesFamily =
-      familyFilter === 'ALL' || String(m.familyNumber || '') === familyFilter;
+      familyFilter === 'ALL' ||
+      (!isLeaderItem && String(m.familyNumber || '') === familyFilter);
 
     return matchesSearch && matchesFamily;
   });
 
-  const bloodFilteredMembers = members.filter((m) => {
+  const bloodFilteredMembers = combinedMembersWithLeaders.filter((m) => {
     const memberBg = String(m.bloodGroup || '---').trim();
     if (selectedBloodGroupFilter === 'ALL') return true;
     return memberBg === selectedBloodGroupFilter;
@@ -2817,7 +2895,7 @@ export default function App() {
             onClick={() => selectSection('member_view')}
             style={singleLineMenuRowStyle(activeSection === 'member_view')}
           >
-            <span>ممبران ({members.length})</span>
+            <span>ممبران ({combinedMembersWithLeaders.length})</span>
             {activeSection === 'member_view' && (
               <span style={{ fontSize: '11px' }}>فعال</span>
             )}
@@ -3414,6 +3492,33 @@ export default function App() {
                 }}
               >
                 {visibleMembers.map((m) => {
+                  if (m._sourceType === 'leader') {
+                    const lObj = m._leaderObj || m;
+                    return renderProfileCard({
+                      idKey: lObj.id,
+                      theme: 'gold',
+                      titleLabel: 'لیڈر کوڈ',
+                      codeText: lObj.leaderCode || `L-${lObj.leaderNumber || ''}`,
+                      photo: lObj.photo,
+                      name: lObj.name,
+                      fatherName: lObj.fatherName,
+                      designation: lObj.designation,
+                      remarks: lObj.remarks,
+                      profession: lObj.profession,
+                      education: lObj.education,
+                      age: lObj.age,
+                      phone: lObj.phone,
+                      bloodGroup: lObj.bloodGroup,
+                      roleType: 'leader',
+                      showFamilyField: false,
+                      extraFooter: lObj.email ? `ای میل: ${lObj.email}` : null,
+                      showAdminControls: isSuperAdmin,
+                      onViewCard: () => selectMemberForCard(m),
+                      onStartInlineEdit: () => startInlineEditLeader(lObj),
+                      onConfirmInlineDelete: () => handleRemoveLeader(lObj)
+                    });
+                  }
+
                   const num = extractMemberNum(m);
                   const displayCode = num ? formatMemberCode(num) : m.code || formatMemberCode(1);
 
@@ -3483,7 +3588,7 @@ export default function App() {
                     color: '#0d1b38'
                   }}
                 >
-                  <option value="ALL">تمام بلڈ گروپس ({members.length})</option>
+                  <option value="ALL">تمام بلڈ گروپس ({combinedMembersWithLeaders.length})</option>
                   {BLOOD_GROUP_OPTIONS.map((bg) => (
                     <option key={bg} value={bg}>
                       {bg === '---' ? '--- (نامعلوم)' : bg}
@@ -3514,6 +3619,33 @@ export default function App() {
                 }}
               >
                 {bloodFilteredMembers.map((m) => {
+                  if (m._sourceType === 'leader') {
+                    const lObj = m._leaderObj || m;
+                    return renderProfileCard({
+                      idKey: lObj.id,
+                      theme: 'gold',
+                      titleLabel: 'لیڈر کوڈ',
+                      codeText: lObj.leaderCode || `L-${lObj.leaderNumber || ''}`,
+                      photo: lObj.photo,
+                      name: lObj.name,
+                      fatherName: lObj.fatherName,
+                      designation: lObj.designation,
+                      remarks: lObj.remarks,
+                      profession: lObj.profession,
+                      education: lObj.education,
+                      age: lObj.age,
+                      phone: lObj.phone,
+                      bloodGroup: lObj.bloodGroup,
+                      roleType: 'leader',
+                      showFamilyField: false,
+                      extraFooter: lObj.email ? `ای میل: ${lObj.email}` : null,
+                      showAdminControls: isSuperAdmin,
+                      onViewCard: () => selectMemberForCard(m),
+                      onStartInlineEdit: () => startInlineEditLeader(lObj),
+                      onConfirmInlineDelete: () => handleRemoveLeader(lObj)
+                    });
+                  }
+
                   const num = extractMemberNum(m);
                   const displayCode = num
                     ? formatMemberCode(num)
